@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
+
+<style>
+/* ── Variables ─────────────────────────────────────────── */
+:root {
+  --card-h:    155px;
+  --photo-sz:  100px;
+  --radius:    14px;
+  --shadow:    0 2px 12px rgba(0,0,0,.09);
+  --glow:      0 0 0 3px rgba(245,166,35,.35), 0 2px 12px rgba(245,166,35,.2);
+}
+
+.participants-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0 100px;
+}
+
+/* ── Card ──────────────────────────────────────────────── */
+.participant-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 95%;
+  height: var(--card-h);
+  background: #fff;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: box-shadow .2s;
+}
+
+.participant-card.starred-card {
+  box-shadow: var(--glow);
+}
+
+/* Left column: star (top) + like (bottom) */
+.card-buttons {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  height: 100%;
+  padding: 10px 6px;
+  flex-shrink: 0;
+  width: 44px;
+}
+
+/* Photo */
+.card-photo {
+  width:  var(--photo-sz);
+  height: var(--photo-sz);
+  object-fit: cover;
+  border-radius: 10px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+/* Clickable middle area */
+.card-body {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 100%;
+  cursor: pointer;
+  padding: 0 16px;
+  user-select: none;
+}
+
+.card-info { text-align: right; }
+
+.card-info h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #1a1a2e;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.card-info p {
+  margin: 0;
+  font-size: .82rem;
+  color: #888;
+}
+
+/* ── Buttons (shared) ──────────────────────────────────── */
+.star-btn,
+.like-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1.35rem;
+  padding: 8px;
+  border-radius: 50%;
+  line-height: 1;
+  transition: transform .12s, color .15s;
+  color: #ccc;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.star-btn:hover  { transform: scale(1.2); color: var(--star-color); }
+.like-btn:hover  { transform: scale(1.2); color: var(--like-color); }
+
+.star-btn.active { color: var(--star-color); }
+.like-btn.active { color: var(--like-color); }
+
+/* ── Empty state ───────────────────────────────────────── */
+.empty-state {
+  text-align: center;
+  padding: 60px 20px;
+  color: #aaa;
+}
+.empty-state i { font-size: 3rem; display: block; margin-bottom: 12px; }
+</style>
+{% endblock %}
+
+
+{% block content %}
+
+<div class="participants-list">
+
+  {% for p in participants %}
+
+  <div
+    class="participant-card {% if p.starred %}starred-card{% endif %}"
+    data-user-id="{{ p.id }}"
+    data-liked="{{ 1 if p.liked else 0 }}"
+    data-starred="{{ 1 if p.starred else 0 }}"
+  >
+
+    <!-- Left: Star (top) → Like (bottom) -->
+    <div class="card-buttons">
+
+      <button
+        class="star-btn {% if p.starred %}active{% endif %}"
+        aria-label="ستاره"
+        data-action="star"
+      >
+        <i class="bi {% if p.starred %}bi-star-fill{% else %}bi-star{% endif %}"></i>
+      </button>
+
+      <button
+        class="like-btn {% if p.liked %}active{% endif %}"
+        aria-label="لایک"
+        data-action="like"
+      >
+        <i class="bi {% if p.liked %}bi-heart-fill{% else %}bi-heart{% endif %}"></i>
+      </button>
+
+    </div>
+
+    <!-- Photo -->
+    <img
+      class="card-photo"
+      src="/static/uploads/{{ p.photo_filename }}"
+      alt="{{ p.full_name }}"
+      loading="lazy"
+    >
+
+    <!-- Middle: clickable → opens profile -->
+    <div class="card-body" data-action="open">
+      <div class="card-info">
+        <h3>
+          {{ p.full_name }}، {{ p.age }}
+          {% if p.is_admin %}
+          <span class="host-badge"><i class="bi bi-patch-check-fill"></i>میزبان</span>
+          {% endif %}
+        </h3>
+        <p>{{ p.occupation or '' }}</p>
+      </div>
+    </div>
+
+  </div>
+
+  {% else %}
+
+  <div class="empty-state">
+    <i class="bi bi-people"></i>
+    <p>هنوز شرکت‌کننده‌ای ثبت نشده</p>
+  </div>
+
+  {% endfor %}
+
+</div>
+
+{% endblock %}
+
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/home.js') }}"></script>
+{% endblock %}

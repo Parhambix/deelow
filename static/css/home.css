@@ -1,0 +1,397 @@
+"use strict";
+
+// ─────────────────────────────────────────
+// State
+// ─────────────────────────────────────────
+// Keyed by user id (number): { liked: bool, starred: bool }
+
+const state = new Map();
+const cache = new Map();   // profile data fetched from /api/profile/<id>
+let   activeModal = null;  // id of the user whose profile is open, or null
+
+
+// ─────────────────────────────────────────
+// State helpers
+// ─────────────────────────────────────────
+
+function getState(id) {
+    return state.get(id) ?? { liked: false, starred: false };
+}
+
+function setState(id, next) {
+    state.set(id, next);
+}
+
+
+// ─────────────────────────────────────────
+// Network
+// ─────────────────────────────────────────
+
+const api = {
+
+    async like(toUserId) {
+        const res = await fetch("/api/interactions/like", {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({ to_user_id: toUserId }),
+        });
+        if (!res.ok) throw new Error(`like failed: ${res.status}`);
+        return res.json();
+    },
+
+    async star(toUserId) {
+        const res = await fetch("/api/interactions/star", {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({ to_user_id: toUserId }),
+        });
+        if (!res.ok) throw new Error(`star failed: ${res.status}`);
+        return res.json();
+    },
+
+    async profile(id) {
+        const res = await fetch(`/api/profile/${id}`);
+        if (!res.ok) throw new Error(`profile failed: ${res.status}`);
+        return res.json();
+    },
+};
+
+
+// ─────────────────────────────────────────
+// DOM helpers
+// ─────────────────────────────────────────
+
+function getCard(id) {
+    return document.querySelector(`.participant-card[data-user-id="${id}"]`);
+}
+
+
+// ─────────────────────────────────────────
+// UI updaters
+// ─────────────────────────────────────────
+
+function updateCardUI(id) {
+    const card = getCard(id);
+    if (!card) return;
+
+    const { liked, starred } = getState(id);
+
+    const starBtn = card.querySelector(".star-btn");
+    starBtn.classList.toggle("active", starred);
+    starBtn.querySelector("i").className =
+        starred ? "bi bi-star-fill" : "bi bi-star";
+
+    const likeBtn = card.querySelector(".like-btn");
+    likeBtn.classList.toggle("active", liked);
+    likeBtn.querySelector("i").className =
+        liked ? "bi bi-heart-fill" : "bi bi-heart";
+
+    card.classList.toggle("starred-card", starred);
+}
+
+function updateModalUI() {
+    if (activeModal === null) return;
+
+    const likeBtn = document.getElementById("modal-like");
+    const starBtn = document.getElementById("modal-star");
+    if (!likeBtn || !starBtn) return;
+
+    const { liked, starred } = getState(activeModal);
+
+    likeBtn.classList.toggle("active", liked);
+    likeBtn.querySelector("i").className =
+        liked ? "bi bi-heart-fill" : "bi bi-heart";
+
+    starBtn.classList.toggle("active", starred);
+    starBtn.querySelector("i").className =
+        starred ? "bi bi-star-fill" : "bi bi-star";
+}
+
+
+// ─────────────────────────────────────────
+// Actions
+// ─────────────────────────────────────────
+
+async function toggleLike(id) {
+    const prev = getState(id);
+
+    // Optimistic: flip like; if unliking → also remove star (per business rule)
+    setState(id, {
+        liked:   !prev.liked,
+        starred: prev.liked ? false : prev.starred,
+    });
+    updateCardUI(id);
+    updateModalUI();
+
+    try {
+        const data = await api.like(id);
+        if (!data.success) throw new Error("API returned success=false");
+        setState(id, { liked: data.liked, starred: data.starred });
+    } catch (err) {
+        console.error(err);
+        setState(id, prev);          // roll back
+    }
+
+    updateCardUI(id);
+    updateModalUI();
+}
+
+async function toggleStar(id) {
+    const prev     = getState(id);
+    const willStar = !prev.starred;
+
+    // Optimistic: starring forces like=true; unstarring keeps like as-is
+    setState(id, {
+        liked:   willStar ? true : prev.liked,
+        starred: willStar,
+    });
+    updateCardUI(id);
+    updateModalUI();
+
+    try {
+        const data = await api.star(id);
+        if (!data.success) throw new Error("API returned success=false");
+
+        // Server may report that a previous star on another card was cleared
+        if (data.previous_star != null) {
+            const prevId = data.previous_star;
+            setState(prevId, { ...getState(prevId), starred: false });
+            updateCardUI(prevId);
+        }
+
+        setState(id, { liked: data.liked, starred: data.starred });
+    } catch (err) {
+        console.error(err);
+        setState(id, prev);          // roll back
+    }
+
+    updateCardUI(id);
+    updateModalUI();
+}
+
+
+// ─────────────────────────────────────────
+// Profile modal — content
+// ─────────────────────────────────────────
+
+async function fetchProfile(id) {
+    if (cache.has(id)) return cache.get(id);
+    const data = await api.profile(id);
+    if (!data.success) throw new Error("profile API error");
+    cache.set(id, data.user);
+    return data.user;
+}
+
+function parseTags(raw) {
+    if (Array.isArray(raw)) return raw;
+    if (!raw) return [];
+    try { return JSON.parse(raw); } catch { return []; }
+}
+
+function renderTags(raw) {
+    const tags = parseTags(raw);
+    if (!tags.length) return "";
+    const pills = tags.map(t => `<span class="tag-pill">${t}</span>`).join("");
+    return `<div class="modal-tags">${pills}</div>`;
+}
+
+function renderActionButtons(user) {
+    // Own profile is read-only: no like/star.
+    if (user.is_self) return "";
+
+    const { liked, starred } = getState(user.id);
+
+    return `
+        <div class="modal-cover-actions">
+            <button
+                id="modal-star"
+                class="modal-action-btn star ${starred ? "active" : ""}"
+                data-user-id="${user.id}"
+                aria-label="ستاره"
+            >
+                <i class="${starred ? "bi bi-star-fill" : "bi bi-star"}"></i>
+            </button>
+            <button
+                id="modal-like"
+                class="modal-action-btn like ${liked ? "active" : ""}"
+                data-user-id="${user.id}"
+                aria-label="لایک"
+            >
+                <i class="${liked ? "bi bi-heart-fill" : "bi bi-heart"}"></i>
+            </button>
+        </div>
+    `;
+}
+
+function renderModal(user) {
+    const photoSrc = user.photo
+        ? `/static/uploads/${user.photo}`
+        : "/static/img/placeholder.jpg";
+
+    const hostBadge = user.is_admin
+        ? `<span class="host-badge"><i class="bi bi-patch-check-fill"></i>میزبان</span>`
+        : "";
+
+    return `
+        <div class="modal-cover">
+            <img src="${photoSrc}" alt="${user.name}">
+            ${renderActionButtons(user)}
+        </div>
+        <div class="modal-body">
+            <h2 class="modal-name">${user.name}، ${user.age} ${hostBadge}</h2>
+            ${user.occupation ? `<p class="modal-field">${user.occupation}</p>` : ""}
+            ${user.education  ? `<p class="modal-field modal-edu">${user.education}</p>` : ""}
+            ${user.bio        ? `<p class="modal-bio">${user.bio}</p>` : ""}
+            ${renderTags(user.tags)}
+        </div>
+    `;
+}
+
+async function openProfile(id) {
+    activeModal = id;
+
+    const overlay = document.getElementById("modal-overlay");
+    const modal   = document.getElementById("profile-modal");
+    const content = document.getElementById("modal-content");
+    const scroll  = document.getElementById("modal-scroll");
+
+    scroll.scrollTop = 0;
+    content.innerHTML = `<div class="modal-loading">در حال بارگذاری…</div>`;
+    overlay.classList.add("visible");
+    modal.classList.add("open");
+
+    try {
+        const user = await fetchProfile(id);
+        content.innerHTML = renderModal(user);
+    } catch {
+        content.innerHTML = `<div class="modal-error">خطا در بارگذاری پروفایل</div>`;
+    }
+}
+
+function closeProfile() {
+    activeModal = null;
+    document.getElementById("modal-overlay").classList.remove("visible");
+    document.getElementById("profile-modal").classList.remove("open");
+}
+
+// Exposed for a future bottom-nav "my profile" button.
+window.openProfile = openProfile;
+
+
+// ─────────────────────────────────────────
+// Drag-to-close (swipe down)
+// ─────────────────────────────────────────
+
+function setupSwipeToClose() {
+    const modal       = document.getElementById("profile-modal");
+    const dragHandle   = document.getElementById("modal-drag-handle");
+    const scrollArea   = document.getElementById("modal-scroll");
+
+    const CLOSE_THRESHOLD = 110; // px of downward drag to trigger close
+
+    let dragging  = false;
+    let startY    = 0;
+    let deltaY    = 0;
+    let pointerId = null;
+
+    function onPointerDown(e) {
+        const fromHandle = e.target.closest("#modal-drag-handle");
+
+        // Allow dragging from the handle always, or from anywhere in the
+        // sheet only when already scrolled to the top (pull-to-dismiss).
+        if (!fromHandle && scrollArea.scrollTop > 0) return;
+
+        dragging  = true;
+        startY    = e.clientY;
+        deltaY    = 0;
+        pointerId = e.pointerId;
+        modal.classList.add("dragging");
+        modal.setPointerCapture(pointerId);
+    }
+
+    function onPointerMove(e) {
+        if (!dragging) return;
+        deltaY = Math.max(0, e.clientY - startY);
+        modal.style.transform = `translateY(${deltaY}px)`;
+    }
+
+    function endDrag() {
+        if (!dragging) return;
+        dragging = false;
+        modal.classList.remove("dragging");
+        modal.style.transform = "";
+
+        if (deltaY > CLOSE_THRESHOLD) {
+            closeProfile();
+        }
+        deltaY = 0;
+    }
+
+    dragHandle.addEventListener("pointerdown", onPointerDown);
+    modal.addEventListener("pointerdown", onPointerDown);
+    modal.addEventListener("pointermove", onPointerMove);
+    modal.addEventListener("pointerup", endDrag);
+    modal.addEventListener("pointercancel", endDrag);
+}
+
+
+// ─────────────────────────────────────────
+// Bootstrap – event delegation
+// ─────────────────────────────────────────
+
+document.addEventListener("DOMContentLoaded", () => {
+
+    // Seed state from server-rendered data attributes
+    document.querySelectorAll(".participant-card").forEach(card => {
+        const id = Number(card.dataset.userId);
+        setState(id, {
+            liked:   card.dataset.liked   === "1",
+            starred: card.dataset.starred === "1",
+        });
+    });
+
+    // ── Participant list ───────────────────────────────────────────
+    const list = document.querySelector(".participants-list");
+
+    list?.addEventListener("click", e => {
+        const card = e.target.closest(".participant-card");
+        if (!card) return;
+
+        const id = Number(card.dataset.userId);
+
+        if (e.target.closest("[data-action='star']")) {
+            toggleStar(id);
+            return;
+        }
+
+        if (e.target.closest("[data-action='like']")) {
+            toggleLike(id);
+            return;
+        }
+
+        if (e.target.closest("[data-action='open']")) {
+            openProfile(id);
+        }
+    });
+
+    // ── Modal action buttons ───────────────────────────────────────
+    document.getElementById("modal-content")?.addEventListener("click", e => {
+        const btn = e.target.closest(".modal-action-btn");
+        if (!btn) return;
+
+        const id = Number(btn.dataset.userId);
+        if (btn.id === "modal-like") toggleLike(id);
+        if (btn.id === "modal-star") toggleStar(id);
+    });
+
+    // ── Close modal: tap on dark overlay ─────────────────────────────
+    document.getElementById("modal-overlay")
+        ?.addEventListener("click", closeProfile);
+
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && activeModal !== null) closeProfile();
+    });
+
+    // ── Close modal: swipe down ──────────────────────────────────────
+    setupSwipeToClose();
+});

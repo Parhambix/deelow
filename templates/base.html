@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>{% block title %}Deelow{% endblock %}</title>
+
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+  >
+  <link
+    rel="preconnect"
+    href="https://fonts.googleapis.com"
+  >
+  <link
+    href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  >
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+
+  {% block styles %}{% endblock %}
+</head>
+<body>
+
+{% set show_chrome = request.blueprint not in ["admin", "auth"] %}
+
+{% if show_chrome %}
+<header class="app-header">
+  <a href="{{ url_for('auth.logout') }}" class="header-logout" aria-label="خروج">
+    <i class="bi bi-box-arrow-left"></i>
+  </a>
+  <span class="app-logo">Deelow</span>
+  <span class="header-spacer" aria-hidden="true"></span>
+</header>
+{% endif %}
+
+<main class="app-main {% if show_chrome %}has-chrome{% endif %}">
+  {% block content %}{% endblock %}
+</main>
+
+{% if show_chrome %}
+<nav class="bottom-nav">
+
+  <a
+    href="{{ url_for('main.home') }}"
+    class="nav-item {% if request.endpoint == 'main.home' %}active{% endif %}"
+  >
+    <i class="bi {% if request.endpoint == 'main.home' %}bi-house-fill{% else %}bi-house{% endif %}"></i>
+    <span>خانه</span>
+  </a>
+
+  <a
+    href="{{ url_for('matches.my_matches') }}"
+    class="nav-item {% if request.endpoint == 'matches.my_matches' %}active{% endif %}"
+  >
+    <i class="bi {% if request.endpoint == 'matches.my_matches' %}bi-heart-fill{% else %}bi-heart{% endif %}"></i>
+    <span>مچ‌ها</span>
+  </a>
+
+  <button type="button" id="navProfileBtn" class="nav-item">
+    <i class="bi bi-person-circle"></i>
+    <span>پروفایل</span>
+  </button>
+
+</nav>
+
+<!-- Shared profile bottom sheet (participant + my profile) -->
+<div id="profile-sheet-overlay" class="bottom-sheet-overlay" role="presentation"></div>
+
+<div id="profile-sheet-modal" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="پروفایل">
+  <div id="profile-sheet-drag-handle" class="bottom-sheet-handle"><span class="bar"></span></div>
+  <div id="profile-sheet-scroll" class="bottom-sheet-scroll">
+    <div id="profile-sheet-content"></div>
+  </div>
+</div>
+
+<script>
+  window.CURRENT_USER_ID = {{ session.user_id }};
+</script>
+<script src="{{ url_for('static', filename='js/profile_sheet.js') }}"></script>
+{% endif %}
+
+{% block scripts %}{% endblock %}
+
+{% if show_chrome %}
+<script src="{{ url_for('static', filename='js/profile_modal.js') }}"></script>
+{% endif %}
+
+</body>
+</html>
