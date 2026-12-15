@@ -139,12 +139,14 @@ echo "Verified backups: $BACKUP_DIR (restore check: $restore_dir)"
 "${compose[@]}" run --rm --no-deps api alembic upgrade head
 # After replacement starts, do not automatically restart old containers.
 resume_old=0
-"${compose[@]}" up -d --no-build --no-deps api worker frontend proxy
+"${compose[@]}" up -d --no-build --no-deps api worker frontend
 ready=0
 for _ in $(seq 1 60); do
   if "${compose[@]}" exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)" >/dev/null 2>&1; then ready=1; break; fi
   sleep 2
 done
 [[ "$ready" == 1 ]] || { echo "API readiness failed; inspect compose logs and backups" >&2; exit 1; }
+"${compose[@]}" up -d --no-build --no-deps proxy
 "${compose[@]}" exec -T proxy nginx -t
+"${compose[@]}" exec -T proxy nginx -s reload
 echo "Deelow deployment completed. Persistent volumes retained."
