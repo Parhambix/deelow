@@ -3,6 +3,7 @@ import type { ChangeEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronUp, ImagePlus, LoaderCircle, Sparkles } from 'lucide-react'
 import { authRequest, fetchAuthSession } from '../../services/auth'
+import { prepareProfilePhoto, profilePhotoFilename } from '../../services/profilePhoto'
 import './auth.css'
 import { interestCatalog, labelForInterest } from './interestCatalog'
 
@@ -19,18 +20,6 @@ type Onboarding = {
   match_preferences: Gender[]; relationship_intents: Intent[]; relationship_intent?: Intent | null; interests: string[]; languages: string[]
   onboarding_step: number; onboarding_completed: boolean; profile_submitted: boolean
   profile_status: 'pending' | 'approved' | 'rejected'; profile_review_reason: string | null; has_photo: boolean
-}
-async function toProfileWebp(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file)
-  const ratio = 4 / 5
-  let sx = 0, sy = 0, sw = bitmap.width, sh = bitmap.height
-  if (bitmap.width / bitmap.height > ratio) { sw = bitmap.height * ratio; sx = (bitmap.width - sw) / 2 }
-  else { sh = bitmap.width / ratio; sy = (bitmap.height - sh) / 2 }
-  const canvas = document.createElement('canvas'); canvas.width = 960; canvas.height = 1200
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('پردازش تصویر ممکن نشد.')
-  context.drawImage(bitmap, sx, sy, sw, sh, 0, 0, 960, 1200); bitmap.close()
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('تبدیل تصویر انجام نشد.')), 'image/webp', 0.84))
 }
 
 export function OnboardingPage() {
@@ -87,8 +76,8 @@ export function OnboardingPage() {
     if (!file) return
     setBusy(true); setError('')
     try {
-      const webp = await toProfileWebp(file)
-      const body = new FormData(); body.append('file', webp, 'profile-1.webp')
+      const webp = await prepareProfilePhoto(file)
+      const body = new FormData(); body.append('file', webp, profilePhotoFilename(webp, 1))
       await authRequest('/profile-photos?slot=1', { method: 'POST', body })
       setData((current) => current ? { ...current, has_photo: true } : current)
       setPhotoUrl(URL.createObjectURL(webp))

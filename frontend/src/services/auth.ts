@@ -65,8 +65,27 @@ export function authRequest<T>(path: string, init: RequestInit = {}): Promise<T>
   headers.set('Accept', 'application/json')
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   if (init.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken())
-  return fetch(`${apiBase}/api/v1/auth${path}`, { ...init, headers, credentials: 'include' }).then(async (response) => {
+  return fetch(`${apiBase}/api/v1/auth${path}`, { ...init, headers, credentials: 'include' })
+    .catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      throw new Error('ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کن و دوباره تلاش کن.')
+    }).then(async (response) => {
     const body = await response.json().catch(() => null)
+    if (!response.ok && path.startsWith('/profile-photos') && init.method === 'POST') {
+      const code = body?.detail?.code
+      if (response.status === 401 || response.status === 403) {
+        throw new Error('نشست ورود منقضی شده است. دوباره وارد حساب شو و عکس را ارسال کن.')
+      }
+      if (response.status === 413) {
+        throw new Error('عکس بیش از حد بزرگ است. عکس کوچک‌تری انتخاب کن.')
+      }
+      if (response.status === 415) {
+        throw new Error('فرمت عکس قابل خواندن نیست. یک عکس JPG، PNG یا WebP انتخاب کن.')
+      }
+      throw new Error(body?.detail?.message ?? (code === 'invalid_photo_slot'
+        ? 'جایگاه عکس معتبر نیست.'
+        : 'ارسال عکس انجام نشد. دوباره تلاش کن.'))
+    }
     if (!response.ok) throw new Error(body?.detail?.message ?? 'درخواست انجام نشد.')
     return body as T
   })

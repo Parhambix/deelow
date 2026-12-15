@@ -6,6 +6,7 @@ import { Check, Copy, ImagePlus, LoaderCircle, LockKeyhole, Pencil, Share2, Tras
 import { Dialog } from '../../components/Dialog'
 import { ProfileShowcase } from './ProfileShowcase'
 import { authApiUrl, authRequest } from '../../services/auth'
+import { prepareProfilePhoto, profilePhotoFilename } from '../../services/profilePhoto'
 import './profile.css'
 
 type Photo = { id: string; slot: number; status: 'pending' | 'approved' | 'rejected'; review_reason: string | null; image_url: string }
@@ -13,17 +14,6 @@ type Profile = { id: string; phone: string; role?: 'user' | 'admin'; age: number
 type Invitation = { code: string; expires_at: string }
 const statusNames = { pending: 'در انتظار تأیید', approved: 'تأییدشده', rejected: 'ردشده' }
 
-async function toProfileWebp(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file)
-  const ratio = 4 / 5
-  let sx = 0, sy = 0, sw = bitmap.width, sh = bitmap.height
-  if (bitmap.width / bitmap.height > ratio) { sw = bitmap.height * ratio; sx = (bitmap.width - sw) / 2 }
-  else { sh = bitmap.width / ratio; sy = (bitmap.height - sh) / 2 }
-  const canvas = document.createElement('canvas'); canvas.width = 960; canvas.height = 1200
-  const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('ساخت تصویر ممکن نشد.')
-  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, 960, 1200); bitmap.close()
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('تبدیل تصویر ناموفق بود.')), 'image/webp', 0.84))
-}
 
 export function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -56,9 +46,9 @@ export function ProfilePage() {
     if (!file) return
     setBusy(true); setError(''); setNotice('')
     try {
-      const webp = await toProfileWebp(file)
-      if (webp.size > 10 * 1024 * 1024) throw new Error('حجم تصویر بیشتر از محدوده مجاز است.')
-      const body = new FormData(); body.append('file', webp, 'profile-' + slot + '.webp')
+      const webp = await prepareProfilePhoto(file)
+      if (webp.size > 15 * 1024 * 1024) throw new Error('حجم تصویر بیشتر از محدوده مجاز است.')
+      const body = new FormData(); body.append('file', webp, profilePhotoFilename(webp, slot))
       await authRequest('/profile-photos?slot=' + slot, { method: 'POST', body })
       await load(); setNotice('عکس برای بررسی ادمین ارسال شد؛ تا تأیید نمایش عمومی ندارد.')
     } catch (err) { setError(err instanceof Error ? err.message : 'بارگذاری عکس ناموفق بود.') }

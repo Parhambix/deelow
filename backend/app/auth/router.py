@@ -5,17 +5,19 @@ import string
 import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.images import normalize_profile_photo
 from app.auth.models import Invitation, ProfilePhoto, User, UserNotification
 from app.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, create_session, verify_session
 from app.core.database import get_session
@@ -939,23 +941,32 @@ async def upload_profile_photo(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ):
-    user = await session.get(User, _user_id(request, csrf=True))
-    if user is None or not user.is_active or not 1 <= slot <= 4:
+    user_id = _user_id(request, csrf=True)
+    if not 1 <= slot <= 4:
         raise HTTPException(status_code=400, detail={"code": "invalid_photo_slot"})
-    if file.content_type != "image/webp":
-        raise HTTPException(status_code=415, detail={"code": "profile_photo_must_be_webp"})
+    user = await session.get(User, user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail={"code": "auth_required"})
     data = await file.read(settings.max_upload_bytes + 1)
     if len(data) > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail={"code": "profile_photo_too_large"})
-    if len(data) < 16 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
-        raise HTTPException(status_code=415, detail={"code": "invalid_webp_image"})
+    data = await run_in_threadpool(normalize_profile_photo, data)
+    # Serialize replacements for this user, including simultaneous uploads to one slot.
+    user = await session.scalar(
+        select(User).where(User.id == user_id).with_for_update().execution_options(
+            populate_existing=True
+        )
+    )
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail={"code": "auth_required"})
     photo = await session.scalar(
         select(ProfilePhoto).where(ProfilePhoto.user_id == user.id, ProfilePhoto.slot == slot)
     )
-    filename = f"{user.id.hex}-{slot}-{int(time.time())}.webp"
+    filename = f"{user.id.hex}-{slot}-{uuid4().hex}.webp"
     folder = Path(settings.uploads_directory).parent / "private-profile-photos"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / filename).write_bytes(data)
+    old = None
     if photo is None:
         photo = ProfilePhoto(user_id=user.id, slot=slot, file_name=filename)
         session.add(photo)
@@ -964,14 +975,15 @@ async def upload_profile_photo(
         photo.file_name = filename
         photo.status = "pending"
         photo.review_reason = None
-        try:
-            (folder / old).unlink(missing_ok=True)
-        except OSError:
-            pass
     user.profile_status = "pending"
     user.profile_review_reason = None
     await session.commit()
     await session.refresh(photo)
+    if old:
+        try:
+            (folder / old).unlink(missing_ok=True)
+        except OSError:
+            pass
     return {
         "id": str(photo.id),
         "slot": photo.slot,
