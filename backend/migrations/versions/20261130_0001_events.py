@@ -4,7 +4,8 @@ Revision ID: 20261130_0001
 Revises:
 Create Date: 2026-11-30
 """
-from typing import Sequence
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -33,7 +34,10 @@ def upgrade() -> None:
         sa.Column("location_visibility", sa.String(32), nullable=False),
         sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.CheckConstraint("status IN ('draft', 'published', 'registration_closed', 'ongoing', 'completed', 'cancelled')", name="ck_events_status"),
+        sa.CheckConstraint(
+            "status IN ('draft', 'published', 'registration_closed', 'ongoing', 'completed', 'cancelled')",
+            name="ck_events_status",
+        ),
         sa.CheckConstraint("price_toman >= 0", name="ck_events_price_nonnegative"),
         sa.UniqueConstraint("slug", name="uq_events_slug"),
     )

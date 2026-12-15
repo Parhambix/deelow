@@ -4,7 +4,8 @@ Revision ID: 20261130_0002
 Revises: 20261130_0001
 Create Date: 2026-11-30
 """
-from typing import Sequence
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -46,8 +47,14 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("code_hash"),
     )
-    op.execute(sa.text("UPDATE events SET cover_media_key = :cover WHERE cover_media_key IS NULL").bindparams(cover=EVENT_COVER))
-    op.alter_column("events", "cover_media_key", existing_type=sa.String(length=500), nullable=False)
+    op.execute(
+        sa.text(
+            "UPDATE events SET cover_media_key = :cover WHERE cover_media_key IS NULL"
+        ).bindparams(cover=EVENT_COVER)
+    )
+    op.alter_column(
+        "events", "cover_media_key", existing_type=sa.String(length=500), nullable=False
+    )
 
 
 def downgrade() -> None:

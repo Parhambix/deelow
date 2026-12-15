@@ -55,7 +55,13 @@ async def request_id_middleware(request: Request, call_next):
         logger.exception("Unhandled request failure request_id=%s", request_id)
         return JSONResponse(
             status_code=500,
-            content={"error": {"code": "internal_error", "message": "درخواست انجام نشد.", "request_id": request_id}},
+            content={
+                "error": {
+                    "code": "internal_error",
+                    "message": "درخواست انجام نشد.",
+                    "request_id": request_id,
+                }
+            },
             headers={"X-Request-ID": request_id},
         )
     response.headers["X-Request-ID"] = request_id
@@ -87,4 +93,6 @@ app.include_router(events_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(social_router, prefix="/api/v1")
-app.mount("/media", StaticFiles(directory=settings.uploads_directory, check_dir=False), name="media")
+app.mount(
+    "/media", StaticFiles(directory=settings.uploads_directory, check_dir=False), name="media"
+)

@@ -3,7 +3,8 @@
 Revision ID: 20261209_0006
 Revises: 20261202_0005
 """
-from typing import Sequence
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op

@@ -1,0 +1,135 @@
+"""Release checks. Run only against the isolated restored PostgreSQL copy."""
+
+import asyncio
+import os
+from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.auth.models import User
+from app.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, create_session
+from app.core.database import SessionFactory, engine
+from app.core.settings import settings
+from app.events.models import Event, EventRegistration
+from app.main import app
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("DEELOW_ISOLATED_DB") != "1"
+    or "@127.0.0.1:5432/postgres" not in settings.database_url,
+    reason="Requires the isolated restore database",
+)
+
+
+@pytest.fixture
+async def people():
+    now = datetime.now(UTC)
+    suffix = uuid4().hex
+    users = [
+        User(
+            id=uuid4(),
+            phone=f"test-{suffix[:10]}-{i}",
+            password_hash="unused",
+            birth_date=date(1995, 1, 1),
+            adult_confirmed_at=now,
+            display_name=f"Release check {i}",
+            gender=gender,
+            profile_status="approved",
+            onboarding_completed=True,
+            is_active=True,
+        )
+        for i, gender in enumerate(("female", "male", "male", "male"))
+    ]
+    events = [
+        Event(
+            slug=f"release-check-{suffix}-{i}",
+            title="Release check",
+            stage="spark",
+            status="published",
+            starts_at=now + timedelta(days=2),
+            price_toman=0,
+            payment_required=False,
+            female_capacity=2,
+            male_capacity=1,
+            capacity=3,
+            cover_media_key="test.webp",
+        )
+        for i in range(2)
+    ]
+    async with SessionFactory() as session:
+        session.add_all([*users, *events])
+        await session.flush()
+        session.add_all(
+            EventRegistration(
+                event_id=events[0].id,
+                user_id=user.id,
+                gender=user.gender,
+                status="confirmed",
+                amount_toman=0,
+            )
+            for user in users[:2]
+        )
+        await session.commit()
+    yield users, events
+    await engine.dispose()
+
+
+def client_for(user):
+    token, csrf = create_session(user.id)
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        cookies={SESSION_COOKIE: token, CSRF_COOKIE: csrf},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+
+@pytest.mark.asyncio
+async def test_social_permissions_matching_and_block(people):
+    users, _ = people
+    async with client_for(users[0]) as a, client_for(users[1]) as b:
+        base = "/api/v1/social"
+        discovered = (await a.get(f"{base}/discover")).json()["items"]
+        assert str(users[1].id) in {item["id"] for item in discovered}
+        assert str(users[2].id) not in {item["id"] for item in discovered}
+        assert (await a.post(f"{base}/likes/{users[2].id}")).status_code == 404
+        denied = await a.post(f"{base}/likes/{users[1].id}", headers={"X-CSRF-Token": ""})
+        assert denied.status_code == 403
+        responses = await asyncio.gather(
+            a.post(f"{base}/likes/{users[1].id}"),
+            b.post(f"{base}/likes/{users[0].id}"),
+        )
+        assert all(response.status_code == 200 for response in responses)
+        assert sum(response.json()["new_match"] for response in responses) == 1
+        match_id = (await a.get(f"{base}/matches")).json()[0]["match_id"]
+        assert not (await a.post(f"{base}/likes/{users[1].id}")).json()["new_match"]
+        assert (
+            await a.post(f"{base}/matches/{match_id}/messages", json={"body": "Hello"})
+        ).status_code == 201
+        assert len((await b.get(f"{base}/matches/{match_id}/messages")).json()) == 1
+        assert (await b.post(f"{base}/blocks/{users[0].id}")).status_code == 200
+        assert (await a.get(f"{base}/matches")).json() == []
+        assert (
+            await a.post(f"{base}/matches/{match_id}/messages", json={"body": "Blocked"})
+        ).status_code in {403, 404}
+        assert (await a.get(f"{base}/matches/{match_id}/messages")).status_code in {403, 404}
+
+
+@pytest.mark.asyncio
+async def test_registration_capacity_and_notification_read(people):
+    users, events = people
+    async with client_for(users[2]) as a, client_for(users[3]) as b:
+        url = f"/api/v1/events/{events[1].slug}/registrations"
+        responses = await asyncio.gather(a.post(url), b.post(url))
+        assert all(response.status_code == 200 for response in responses)
+        assert sorted(response.json()["status"] for response in responses) == [
+            "confirmed",
+            "waitlisted",
+        ]
+        winner = a if responses[0].json()["status"] == "confirmed" else b
+        assert (await winner.post(url)).json()["status"] == "confirmed"
+        notifications = await winner.get("/api/v1/auth/notifications")
+        assert notifications.status_code == 200
+        assert (await winner.post("/api/v1/auth/notifications/read-all")).status_code == 200
+        assert (await winner.get("/api/v1/auth/notifications")).json()["unread_count"] == 0

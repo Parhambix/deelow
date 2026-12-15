@@ -3,7 +3,8 @@
 Revision ID: 20261130_0003
 Revises: 20261130_0002
 """
-from typing import Sequence
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -18,9 +19,14 @@ def upgrade() -> None:
     op.alter_column("users", "email", existing_type=sa.String(length=320), nullable=True)
     op.add_column("users", sa.Column("phone", sa.String(length=20), nullable=True))
     op.create_index("ix_users_phone", "users", ["phone"], unique=True)
-    op.add_column("users", sa.Column("profile_status", sa.String(length=16), nullable=False, server_default="pending"))
+    op.add_column(
+        "users",
+        sa.Column("profile_status", sa.String(length=16), nullable=False, server_default="pending"),
+    )
     op.add_column("users", sa.Column("profile_review_reason", sa.String(length=500), nullable=True))
-    op.add_column("users", sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()))
+    op.add_column(
+        "users", sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true())
+    )
     op.create_table(
         "profile_photos",
         sa.Column("id", sa.Uuid(), nullable=False),

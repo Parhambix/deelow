@@ -3,7 +3,8 @@
 Revision ID: 20261209_0007
 Revises: 20261209_0006
 """
-from typing import Sequence
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -15,7 +16,10 @@ depends_on: str | None = None
 
 
 def upgrade() -> None:
-    op.add_column("events", sa.Column("payment_required", sa.Boolean(), server_default=sa.true(), nullable=False))
+    op.add_column(
+        "events",
+        sa.Column("payment_required", sa.Boolean(), server_default=sa.true(), nullable=False),
+    )
 
 
 def downgrade() -> None:

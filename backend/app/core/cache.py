@@ -2,16 +2,13 @@ import asyncio
 import json
 import random
 from collections.abc import Awaitable, Callable
-from typing import TypeVar
 
 from redis.exceptions import RedisError
 
 from app.core.redis import cache_key, get_redis
 
-T = TypeVar("T")
 
-
-async def get_or_load_public_json(
+async def get_or_load_public_json[T](
     namespace: str,
     identity: tuple[str, ...],
     loader: Callable[[], Awaitable[T]],
@@ -50,7 +47,11 @@ async def get_or_load_public_json(
     try:
         value = await loader()
         try:
-            await redis.set(key, json.dumps(value, ensure_ascii=False, separators=(",", ":")), ex=ttl_seconds + random.randint(0, max(1, ttl_seconds // 5)))
+            await redis.set(
+                key,
+                json.dumps(value, ensure_ascii=False, separators=(",", ":")),
+                ex=ttl_seconds + random.randint(0, max(1, ttl_seconds // 5)),
+            )
         except RedisError:
             pass
         return value

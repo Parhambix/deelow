@@ -8,7 +8,7 @@ ENV_FILE="$ROOT_DIR/.env"
 BACKUP_DIR="${DEELOW_BACKUP_DIR:-/var/backups/deelow}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 PG_IMAGE="postgres:18.1-alpine"
-compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
+compose=(docker compose --project-name deelow-production --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 
 [[ -s "$ENV_FILE" ]] || { echo "Missing production .env" >&2; exit 1; }
 for cert in fullchain.pem privkey.pem; do
@@ -42,9 +42,25 @@ case "$revision" in
   20261209_0009|20261215_0010) ;;
   *) echo "Unexpected database revision; refusing to run historical migrations" >&2; exit 1 ;;
 esac
+# Run checks in disposable containers without access to production services.
+docker build --target test -t deelow-release-check-api "$ROOT_DIR/backend"
+docker run --rm --network none -e APP_SECRET_KEY=temporary-check-secret-at-least-32-characters \
+  deelow-release-check-api sh -ec 'ruff check app migrations tests; python -m compileall -q app; pytest -q -p no:cacheprovider; alembic upgrade head --sql > /dev/null'
+docker build --target development -t deelow-release-check-web "$ROOT_DIR/frontend"
+docker run --rm --network none deelow-release-check-web sh -ec 'npm run typecheck; npm run test -- --maxWorkers=1'
 # Build before stopping the application.
 "${compose[@]}" build api worker frontend
-"${compose[@]}" run --rm --no-deps api python -c "from app.core.settings import settings; assert settings.app_env == 'production' and settings.public_app_url.startswith('https://'), 'Invalid production settings'"
+"${compose[@]}" run --rm --no-deps api python -c '
+import os
+from urllib.parse import urlsplit, unquote
+from app.core.settings import settings
+db = urlsplit(settings.database_url)
+assert settings.app_env == "production" and settings.public_app_url.startswith("https://")
+assert db.scheme == "postgresql+asyncpg" and db.hostname == "postgres" and (db.port or 5432) == 5432
+assert db.path == "/" + os.environ["POSTGRES_DB"] and unquote(db.username or "") == os.environ["POSTGRES_USER"]
+assert unquote(db.password or "") == os.environ["POSTGRES_PASSWORD"]
+assert not settings.app_secret_key.startswith("replace-")
+'
 ready=0
 for _ in $(seq 1 60); do
   if "${compose[@]}" exec -T postgres sh -lc 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1; then ready=1; break; fi
@@ -88,12 +104,22 @@ restore_container="$(docker run --rm -d --network none \
   -e POSTGRES_PASSWORD=temporary-restore-check "$PG_IMAGE")"
 ready=0
 for _ in $(seq 1 60); do
-  if docker exec "$restore_container" pg_isready -U postgres >/dev/null 2>&1; then ready=1; break; fi
+  if docker exec "$restore_container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then ready=1; break; fi
   sleep 2
 done
 [[ "$ready" == 1 ]] || { echo "Restore database did not start" >&2; exit 1; }
 docker cp "$dump" "$restore_container:/tmp/restore.dump"
 docker exec "$restore_container" pg_restore -U postgres -d postgres --no-owner --no-acl --exit-on-error /tmp/restore.dump
+# Test the forward migration against the restored copy, never the live database.
+docker run --rm --network "container:$restore_container" \
+  -e APP_SECRET_KEY=temporary-check-secret-at-least-32-characters \
+  -e DATABASE_URL=postgresql+asyncpg://postgres:temporary-restore-check@127.0.0.1:5432/postgres \
+  deelow-production-api alembic upgrade head
+docker run --rm --network "container:$restore_container" \
+  -e APP_SECRET_KEY=temporary-check-secret-at-least-32-characters \
+  -e DATABASE_URL=postgresql+asyncpg://postgres:temporary-restore-check@127.0.0.1:5432/postgres \
+  -e DEELOW_ISOLATED_DB=1 deelow-release-check-api \
+  pytest -q -p no:cacheprovider tests/test_release_integration.py
 docker stop "$restore_container" >/dev/null
 restore_container=""
 

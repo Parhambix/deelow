@@ -3,7 +3,8 @@
 Revision ID: 20261209_0008
 Revises: 20261209_0007
 """
-from typing import Sequence
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -15,7 +16,9 @@ depends_on: str | None = None
 
 
 def upgrade() -> None:
-    op.add_column("users", sa.Column("role", sa.String(length=16), server_default="user", nullable=False))
+    op.add_column(
+        "users", sa.Column("role", sa.String(length=16), server_default="user", nullable=False)
+    )
 
 
 def downgrade() -> None:

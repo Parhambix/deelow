@@ -2,7 +2,9 @@ from celery import Celery
 
 from app.core.settings import settings
 
-celery_app = Celery("deelow", broker=settings.redis_url, backend=settings.redis_url, include=["app.core.worker"])
+celery_app = Celery(
+    "deelow", broker=settings.redis_url, backend=settings.redis_url, include=["app.core.worker"]
+)
 celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],

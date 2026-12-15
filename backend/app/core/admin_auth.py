@@ -30,7 +30,9 @@ def verify_session(request: Request, *, require_csrf: bool = False) -> None:
     try:
         expires, nonce, signature = token.split(".", 2)
         payload = f"{expires}.{nonce}"
-        valid = hmac.compare_digest(signature, _signature(payload)) and int(expires) > int(time.time())
+        valid = hmac.compare_digest(signature, _signature(payload)) and int(expires) > int(
+            time.time()
+        )
     except (ValueError, TypeError):
         valid = False
     if not valid:

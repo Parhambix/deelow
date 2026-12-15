@@ -32,7 +32,9 @@ def _me(request: Request, csrf: bool = False) -> UUID:
     return verify_session(request, require_csrf=csrf)
 
 
-async def _lock_pair_users(session: AsyncSession, first_id: UUID, second_id: UUID) -> dict[UUID, User]:
+async def _lock_pair_users(
+    session: AsyncSession, first_id: UUID, second_id: UUID
+) -> dict[UUID, User]:
     users = (
         await session.scalars(
             select(User)
@@ -59,12 +61,14 @@ async def _eligible_pair(session: AsyncSession, actor: User, target: User) -> bo
     ):
         return False
     blocked = await session.scalar(
-        select(Block.id).where(
+        select(Block.id)
+        .where(
             or_(
                 and_(Block.blocker_id == actor.id, Block.blocked_id == target.id),
                 and_(Block.blocker_id == target.id, Block.blocked_id == actor.id),
             )
-        ).limit(1)
+        )
+        .limit(1)
     )
     if blocked:
         return False
@@ -89,7 +93,11 @@ async def _eligible_pair(session: AsyncSession, actor: User, target: User) -> bo
 
 def _profile_card(user: User, photo: ProfilePhoto | None) -> dict[str, object]:
     today = datetime.now(UTC).date()
-    age = today.year - user.birth_date.year - ((today.month, today.day) < (user.birth_date.month, user.birth_date.day))
+    age = (
+        today.year
+        - user.birth_date.year
+        - ((today.month, today.day) < (user.birth_date.month, user.birth_date.day))
+    )
     photo_url = f"/api/v1/auth/profiles/{user.id}/photos/{photo.id}/image" if photo else None
     return {
         "id": str(user.id),
@@ -100,11 +108,16 @@ def _profile_card(user: User, photo: ProfilePhoto | None) -> dict[str, object]:
         "gender": user.gender,
         "role": user.role,
         "match_preferences": user.match_preferences or [],
-        "relationship_intents": user.relationship_intents or ([user.relationship_intent] if user.relationship_intent else []),
+        "relationship_intents": user.relationship_intents
+        or ([user.relationship_intent] if user.relationship_intent else []),
         "interests": user.interests or [],
         "languages": user.languages or [],
         "photo_url": photo_url,
-        "photos": ([{"id": str(photo.id), "slot": photo.slot, "image_url": photo_url, "url": photo_url}] if photo else []),
+        "photos": (
+            [{"id": str(photo.id), "slot": photo.slot, "image_url": photo_url, "url": photo_url}]
+            if photo
+            else []
+        ),
     }
 
 
@@ -170,14 +183,19 @@ async def discover_participants(request: Request, session: AsyncSession = Depend
 
 
 @router.post("/likes/{target_id}")
-async def create_like(target_id: UUID, request: Request, session: AsyncSession = Depends(get_session)):
+async def create_like(
+    target_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
+):
     actor_id = _me(request, csrf=True)
     if actor_id == target_id:
         raise HTTPException(status_code=422, detail={"code": "cannot_like_self"})
-    # Stable lock ordering serializes reciprocal likes and avoids a lost match under concurrent requests.
+    # Stable lock ordering serializes reciprocal likes.
     locked_users = (
         await session.scalars(
-            select(User).where(User.id.in_([actor_id, target_id])).order_by(User.id).with_for_update()
+            select(User)
+            .where(User.id.in_([actor_id, target_id]))
+            .order_by(User.id)
+            .with_for_update()
         )
     ).all()
     users = {user.id: user for user in locked_users}
@@ -185,12 +203,13 @@ async def create_like(target_id: UUID, request: Request, session: AsyncSession =
     if actor is None or target is None or not await _eligible_pair(session, actor, target):
         raise HTTPException(status_code=404, detail={"code": "profile_unavailable"})
 
-    inserted_like = await session.execute(
+    inserted_like_id = await session.scalar(
         insert(Like)
         .values(actor_id=actor.id, target_id=target.id)
         .on_conflict_do_nothing(index_elements=["actor_id", "target_id"])
+        .returning(Like.id)
     )
-    is_new_like = inserted_like.rowcount == 1
+    is_new_like = inserted_like_id is not None
     reciprocal = await session.scalar(
         select(Like.id).where(Like.actor_id == target.id, Like.target_id == actor.id)
     )
@@ -204,12 +223,13 @@ async def create_like(target_id: UUID, request: Request, session: AsyncSession =
             .with_for_update()
         )
         if match is None:
-            match_insert = await session.execute(
+            inserted_match_id = await session.scalar(
                 insert(Match)
                 .values(user_one_id=first, user_two_id=second)
                 .on_conflict_do_nothing(index_elements=["user_one_id", "user_two_id"])
+                .returning(Match.id)
             )
-            is_new_match = match_insert.rowcount == 1
+            is_new_match = inserted_match_id is not None
             match = await session.scalar(
                 select(Match)
                 .where(Match.user_one_id == first, Match.user_two_id == second)
@@ -227,11 +247,18 @@ async def create_like(target_id: UUID, request: Request, session: AsyncSession =
     elif is_new_like:
         session.add(UserNotification(user_id=target.id, message="یک لایک جدید داری."))
     await session.commit()
-    return {"liked": True, "matched": bool(match_id), "new_match": is_new_match, "match_id": match_id}
+    return {
+        "liked": True,
+        "matched": bool(match_id),
+        "new_match": is_new_match,
+        "match_id": match_id,
+    }
 
 
 @router.post("/blocks/{target_id}")
-async def block_user(target_id: UUID, request: Request, session: AsyncSession = Depends(get_session)):
+async def block_user(
+    target_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
+):
     user_id = _me(request, csrf=True)
     if user_id == target_id:
         raise HTTPException(status_code=422, detail={"code": "cannot_block_self"})
@@ -278,11 +305,19 @@ async def list_my_matches(request: Request, session: AsyncSession = Depends(get_
             .order_by(ProfilePhoto.slot)
             .limit(1)
         )
-        output.append({**_profile_card(peer, photo), "match_id": str(match.id), "created_at": match.created_at})
+        output.append(
+            {
+                **_profile_card(peer, photo),
+                "match_id": str(match.id),
+                "created_at": match.created_at,
+            }
+        )
     return output
 
 
-async def _authorized_match(match_id: UUID, user_id: UUID, session: AsyncSession) -> tuple[Match, User]:
+async def _authorized_match(
+    match_id: UUID, user_id: UUID, session: AsyncSession
+) -> tuple[Match, User]:
     initial = await session.scalar(
         select(Match).where(
             Match.id == match_id,
@@ -347,7 +382,9 @@ async def unmatch(match_id: UUID, request: Request, session: AsyncSession = Depe
 
 
 @router.get("/matches/{match_id}/messages")
-async def get_messages(match_id: UUID, request: Request, session: AsyncSession = Depends(get_session)):
+async def get_messages(
+    match_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
+):
     user_id = _me(request)
     await _authorized_match(match_id, user_id, session)
     rows = (
@@ -359,7 +396,12 @@ async def get_messages(match_id: UUID, request: Request, session: AsyncSession =
         )
     ).all()
     return [
-        {"id": str(row.id), "sender_id": str(row.sender_id), "body": row.body, "created_at": row.created_at}
+        {
+            "id": str(row.id),
+            "sender_id": str(row.sender_id),
+            "body": row.body,
+            "created_at": row.created_at,
+        }
         for row in reversed(rows)
     ]
 
@@ -378,7 +420,12 @@ async def send_message(
     session.add(UserNotification(user_id=peer.id, message="یک پیام جدید داری."))
     await session.commit()
     await session.refresh(message)
-    return {"id": str(message.id), "sender_id": str(user_id), "body": message.body, "created_at": message.created_at}
+    return {
+        "id": str(message.id),
+        "sender_id": str(user_id),
+        "body": message.body,
+        "created_at": message.created_at,
+    }
 
 
 @router.get("/likes")
@@ -414,10 +461,7 @@ async def list_my_likes(
         )
     ).all()
 
-    outgoing_ids = {
-        row.target_id for row in rows
-        if row.actor_id == user_id
-    }
+    outgoing_ids = {row.target_id for row in rows if row.actor_id == user_id}
 
     received = []
     sent = []
