@@ -46,8 +46,10 @@ case "$revision" in
 esac
 # Run checks in disposable containers without access to production services.
 docker build --target test -t deelow-release-check-api "$ROOT_DIR/backend"
-docker run --rm --network none -e APP_SECRET_KEY=temporary-check-secret-at-least-32-characters \
-  deelow-release-check-api sh -ec 'ruff check app migrations tests; python -m compileall -q app; pytest -q -p no:cacheprovider; alembic upgrade head --sql > /dev/null'
+docker run --rm --network none --read-only --tmpfs /tmp \
+  -e APP_SECRET_KEY=temporary-check-secret-at-least-32-characters \
+  -e PYTHONPYCACHEPREFIX=/tmp/deelow-pycache \
+  deelow-release-check-api sh -ec 'ruff check --no-cache app migrations tests; python -m compileall -q app; pytest -q -p no:cacheprovider; alembic upgrade head --sql > /dev/null'
 docker build --target development -t deelow-release-check-web "$ROOT_DIR/frontend"
 docker run --rm --network none deelow-release-check-web sh -ec 'npm run typecheck; npm run test -- --maxWorkers=1'
 # Build before stopping the application.
