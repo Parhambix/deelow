@@ -1,15 +1,54 @@
-env/
-venv/
+.env
+.env.*
+!.env.example
+.codex-backups/
+# Contains persistent local PostgreSQL data; never clean this folder while preserving app data.
+.local-run/
 
-.vs/
-.vscode/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+backend/.venv/
+backend/__pycache__/
+backend/**/*.pyc
+backend/.pytest_cache/
+backend/.ruff_cache/
+backend/.mypy_cache/
+backend/.coverage
+backend/htmlcov/
 
-__pycache__/
-*.pyc
-
-.idea/
-
+media/
+uploads/
+*.log
+*.sqlite3
+*.db-journal
 .DS_Store
 Thumbs.db
 
-.env
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Private user data
+private-profile-photos/
+
+# Python generated files
+__pycache__/
+*.pyc
+*.egg-info/
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Certificates and private keys
+infrastructure/certificates/
+*.pem
+*.key
+
+# Database backups
+*.dump
+*.sql.gz
+
+# Private payment receipts
+private-event-receipts/

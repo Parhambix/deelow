@@ -1,0 +1,82 @@
+﻿.social-page {
+  padding: 24px 22px 40px;
+}
+.social-page h1 {
+  font-size: 30px;
+  font-weight: 800;
+  margin: 0 0 22px;
+}
+.social-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.social-tabs button {
+  flex: 1;
+  padding: 12px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--secondary);
+  cursor: pointer;
+}
+.social-tabs button.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: white;
+}
+.social-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.social-card {
+  overflow: hidden;
+  padding: 8px;
+  border: 1px solid var(--outline);
+  border-radius: 18px;
+  background: var(--surface);
+}
+.social-card a {
+  display: block;
+  color: var(--text);
+  text-decoration: none;
+}
+.social-card img,
+.social-photo-placeholder {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 12px;
+  background: var(--elevated);
+}
+.social-photo-placeholder {
+  display: grid;
+  place-items: center;
+  font-size: 32px;
+}
+.social-card strong {
+  display: block;
+  padding: 12px 4px;
+}
+.social-card .button {
+  width: 100%;
+  color: var(--like);
+}
+.social-card .button:disabled {
+  opacity: .6;
+  cursor: default;
+}
+.social-empty {
+  padding: 70px 10px;
+  text-align: center;
+  color: var(--secondary);
+}
+.social-empty svg {
+  margin: auto;
+  color: var(--like);
+}
+.social-empty h2 {
+  font-size: 16px;
+  margin-top: 20px;
+}
