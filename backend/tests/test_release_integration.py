@@ -7,9 +7,19 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from argon2 import PasswordHasher
 
 from app.auth.models import User
 from app.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, create_session
+from app.core.admin_auth import (
+    CSRF_COOKIE as ADMIN_CSRF_COOKIE,
+)
+from app.core.admin_auth import (
+    SESSION_COOKIE as ADMIN_SESSION_COOKIE,
+)
+from app.core.admin_auth import (
+    create_session as create_admin_session,
+)
 from app.core.database import SessionFactory, engine
 from app.core.settings import settings
 from app.events.models import Event, EventRegistration
@@ -133,3 +143,31 @@ async def test_registration_capacity_and_notification_read(people):
         assert notifications.status_code == 200
         assert (await winner.post("/api/v1/auth/notifications/read-all")).status_code == 200
         assert (await winner.get("/api/v1/auth/notifications")).json()["unread_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_login_and_admin_access_controls(people):
+    users, _ = people
+    phone = "09" + f"{uuid4().int % 1_000_000_000:09d}"
+    password = "isolated-release-check"
+    async with SessionFactory() as session:
+        user = await session.get(User, users[0].id)
+        user.phone = phone
+        user.password_hash = PasswordHasher().hash(password)
+        await session.commit()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        login = await client.post("/api/v1/auth/login", json={"phone": phone, "password": password})
+        assert login.status_code == 200
+        assert (await client.get("/api/v1/auth/session")).status_code == 200
+        assert (await client.get("/api/v1/admin/likes")).status_code == 401
+        token, csrf = create_admin_session()
+        client.cookies.set(ADMIN_SESSION_COOKIE, token)
+        client.cookies.set(ADMIN_CSRF_COOKIE, csrf)
+        assert (await client.get("/api/v1/admin/auth/session")).status_code == 200
+        response = await client.patch(
+            f"/api/v1/admin/users/{users[0].id}/role", json={"role": "admin"}
+        )
+        assert response.status_code == 403
