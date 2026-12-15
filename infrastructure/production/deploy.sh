@@ -132,10 +132,10 @@ done
 sha256sum "$dump" "$BACKUP_DIR"/*-"$STAMP".tar.gz > "$BACKUP_DIR/checksums-$STAMP.sha256"
 echo "Verified backups: $BACKUP_DIR (restore check: $restore_dir)"
 
-"${compose[@]}" run --rm api alembic upgrade head
+"${compose[@]}" run --rm --no-deps api alembic upgrade head
 # After replacement starts, do not automatically restart old containers.
 resume_old=0
-"${compose[@]}" up -d --no-build
+"${compose[@]}" up -d --no-build --no-deps api worker frontend proxy
 ready=0
 for _ in $(seq 1 60); do
   if "${compose[@]}" exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)" >/dev/null 2>&1; then ready=1; break; fi
