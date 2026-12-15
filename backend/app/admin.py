@@ -20,6 +20,7 @@ from app.core.admin_auth import CSRF_COOKIE, SESSION_COOKIE, create_session, ver
 from app.core.database import get_session
 from app.core.settings import settings
 from app.events.models import Event, EventRegistration
+from app.events.receipts import RECEIPT_TYPES
 from app.social.models import Like, Match
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -921,13 +922,13 @@ async def event_payment_receipt(
     )
     if registration is None or not registration.receipt_file_name:
         raise HTTPException(status_code=404, detail={"code": "receipt_not_found"})
-    path = (
-        Path(settings.uploads_directory).parent
-        / "private-event-receipts"
-        / registration.receipt_file_name
-    )
-    if not path.is_file():
+    name = registration.receipt_file_name
+    if Path(name).name != name:
+        raise HTTPException(status_code=404, detail={"code": "receipt_not_found"})
+    path = Path(settings.uploads_directory).parent / "private-event-receipts" / name
+    media_type = dict(RECEIPT_TYPES.values()).get(path.suffix.lower())
+    if not path.is_file() or media_type is None:
         raise HTTPException(status_code=404, detail={"code": "receipt_not_found"})
     return FileResponse(
-        path, media_type="image/webp", headers={"Cache-Control": "private, no-store"}
+        path, media_type=media_type, headers={"Cache-Control": "private, no-store"}
     )

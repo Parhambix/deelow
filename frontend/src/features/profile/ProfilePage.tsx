@@ -1,3 +1,4 @@
+import { prepareProfilePhoto, profilePhotoFilename } from '../../services/profilePhoto'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -13,17 +14,6 @@ type Profile = { id: string; phone: string; role?: 'user' | 'admin'; age: number
 type Invitation = { code: string; expires_at: string }
 const statusNames = { pending: 'در انتظار تأیید', approved: 'تأییدشده', rejected: 'ردشده' }
 
-async function toProfileWebp(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file)
-  const ratio = 4 / 5
-  let sx = 0, sy = 0, sw = bitmap.width, sh = bitmap.height
-  if (bitmap.width / bitmap.height > ratio) { sw = bitmap.height * ratio; sx = (bitmap.width - sw) / 2 }
-  else { sh = bitmap.width / ratio; sy = (bitmap.height - sh) / 2 }
-  const canvas = document.createElement('canvas'); canvas.width = 960; canvas.height = 1200
-  const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('ساخت تصویر ممکن نشد.')
-  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, 960, 1200); bitmap.close()
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('تبدیل تصویر ناموفق بود.')), 'image/webp', 0.84))
-}
 
 export function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -48,7 +38,7 @@ export function ProfilePage() {
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setNotice('')
-    try { await authRequest('/profile', { method: 'PATCH', body: JSON.stringify(form) }); await load(); setNotice('تغییرات ذخیره شد و برای تأیید دوباره ارسال شد.') }
+    try { await authRequest('/profile', { method: 'PATCH', body: JSON.stringify(form) }); await load(); setNotice('تغییرات ذخیره شد.') }
     catch (err) { setError(err instanceof Error ? err.message : 'ذخیره پروفایل ناموفق بود.') }
     finally { setBusy(false) }
   }
@@ -56,11 +46,11 @@ export function ProfilePage() {
     if (!file) return
     setBusy(true); setError(''); setNotice('')
     try {
-      const webp = await toProfileWebp(file)
-      if (webp.size > 10 * 1024 * 1024) throw new Error('حجم تصویر بیشتر از محدوده مجاز است.')
-      const body = new FormData(); body.append('file', webp, 'profile-' + slot + '.webp')
+      const webp = await prepareProfilePhoto(file)
+      if (webp.size > 15 * 1024 * 1024) throw new Error('حجم تصویر بیشتر از محدوده مجاز است.')
+      const body = new FormData(); body.append('file', webp, profilePhotoFilename(webp, slot))
       await authRequest('/profile-photos?slot=' + slot, { method: 'POST', body })
-      await load(); setNotice('عکس برای بررسی ادمین ارسال شد؛ تا تأیید نمایش عمومی ندارد.')
+      await load(); setNotice('تغییرات ذخیره شد.')
     } catch (err) { setError(err instanceof Error ? err.message : 'بارگذاری عکس ناموفق بود.') }
     finally { setBusy(false) }
   }
@@ -103,10 +93,10 @@ export function ProfilePage() {
   if (loading) return <section className="profile-managed" dir="rtl"><LoaderCircle className="spin" /> در حال دریافت پروفایل...</section>
   if (!profile) return <section className="profile-managed" dir="rtl"><div className="profile-title"><span className="section-kicker">حساب من</span><h1>پروفایل</h1><p>برای مشاهده و ویرایش پروفایل وارد حساب کاربری شو.</p></div><div className="profile-auth-links"><Link className="button button-primary" to="/login">ورود</Link><Link className="button button-secondary" to="/register">ثبت‌نام</Link></div><div className="profile-private-note"><LockKeyhole size={18} /> اطلاعات پروفایل فقط برای کاربران تأییدشده نمایش داده می‌شود.</div></section>
 
-  const publicPhotos = profile.photos.filter((photo) => photo.status === 'approved').sort((a, b) => a.slot - b.slot)
+  const publicPhotos = [...profile.photos].sort((a, b) => a.slot - b.slot)
   return <section className="profile-managed" dir="rtl">
     <div className="profile-title"><span className="section-kicker">حساب من</span><h1>پروفایل من</h1><p>پیش‌نمایش پروفایلی که برای دیگران نمایش داده می‌شود.</p></div>
-    <div className={'profile-review-status ' + profile.profile_status}><strong>وضعیت پروفایل: {statusNames[profile.profile_status]}</strong>{profile.profile_review_reason && <p>دلیل: {profile.profile_review_reason}</p>}{profile.profile_status !== 'approved' && <p>تا تأیید ادمین، پروفایل و تغییرات جدید برای دیگران نمایش داده نمی‌شود.</p>}</div>
+    {profile.profile_status === 'rejected' && <div className="profile-review-status rejected"><strong>پروفایل نیاز به اصلاح دارد</strong>{profile.profile_review_reason && <p>{profile.profile_review_reason}</p>}</div>}
     <div className="profile-completion"><div className="profile-completion-copy"><strong>تکمیل پروفایل</strong><span>{profile.profile_completion}%</span><p>{profile.profile_completion < 100 ? 'با تکمیل جزئیات، پروفایلت کامل‌تر می‌شود.' : 'پروفایل کامل است.'}</p></div><div className="profile-completion-track"><span style={{ width: profile.profile_completion + '%' }} /></div></div>
     {notice && <div className="profile-feedback success"><Check size={16} />{notice}</div>}{error && <div className="profile-feedback error" role="alert">{error}</div>}
     <ProfileShowcase profile={{ id: profile.id, role: profile.role, display_name: profile.display_name, age: profile.age, city: profile.city, bio: profile.bio, gender: profile.gender, match_preferences: profile.match_preferences, relationship_intents: profile.relationship_intents ?? (profile.relationship_intent ? [profile.relationship_intent] : []), interests: profile.interests, languages: profile.languages }} photos={publicPhotos} getPhotoUrl={(photo) => authApiUrl(photo.image_url)} />
@@ -120,8 +110,8 @@ export function ProfilePage() {
       <div className="profile-photo-grid">{[1, 2, 3, 4].map((slot) => { const photo = profile.photos.find((item) => item.slot === slot); return <article className="profile-photo-card" key={slot}>
         {photo ? <img src={authApiUrl(photo.image_url)} alt={'عکس ' + slot + ' پروفایل'} /> : <div className="profile-photo-empty"><UserRound size={25} /><span>عکس {slot}</span></div>}
         <div className="profile-photo-meta"><strong>عکس {slot}</strong>{photo && <span className={'profile-photo-status ' + photo.status}>{statusNames[photo.status]}</span>}{photo?.review_reason && <small>{photo.review_reason}</small>}</div>
-        <div className="profile-photo-actions"><button className="button button-secondary" onClick={() => fileRefs.current[slot - 1]?.click()} disabled={busy}><ImagePlus size={15} />{photo ? 'تغییر عکس' : 'افزودن عکس'}</button>{photo && <button className="button button-secondary" onClick={() => void remove(photo)} disabled={busy} aria-label={'حذف عکس ' + slot}><Trash2 size={15} /></button>}<input ref={(el) => { fileRefs.current[slot - 1] = el }} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { void upload(slot, e.target.files?.[0]); e.currentTarget.value = '' }} /></div>
-      </article> })}</div><p className="profile-photo-note">تصویر به WebP تبدیل می‌شود و حداکثر ۴ عکس می‌توانی داشته باشی.</p>
+        <div className="profile-photo-actions"><button className="button button-secondary" onClick={() => fileRefs.current[slot - 1]?.click()} disabled={busy}><ImagePlus size={15} />{photo ? 'تغییر عکس' : 'افزودن عکس'}</button>{photo && slot !== 1 && <button className="button button-secondary" onClick={() => void remove(photo)} disabled={busy} aria-label={'حذف عکس ' + slot}><Trash2 size={15} /></button>}<input ref={(el) => { fileRefs.current[slot - 1] = el }} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { void upload(slot, e.target.files?.[0]); e.currentTarget.value = '' }} /></div>
+      </article> })}</div>
     </Dialog>
     <Dialog open={inviteOpen} onOpenChange={setInviteOpen} title="دعوت از دوست" description="این دعوت‌نامه یک‌بارمصرف است و تا ۳۰ روز اعتبار دارد." contentClassName="profile-invite-dialog">
       {inviteBusy ? <div className="profile-invite-loading"><LoaderCircle className="spin" /> در حال ساخت دعوت‌نامه...</div> : inviteError ? <div className="profile-feedback error" role="alert">{inviteError}</div> : invite && <><div className="profile-invite-code" dir="ltr">{invite.code}</div><p className="profile-invite-expiry">اعتبار تا {new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium' }).format(new Date(invite.expires_at))}</p><div className="profile-invite-actions"><button className="button button-secondary" onClick={() => void copyInvite()}><Copy size={16} />{copied ? 'کپی شد' : 'کپی دعوت‌نامه'}</button><button className="button button-primary" onClick={() => void shareInvite()}><Share2 size={16} />اشتراک‌گذاری</button></div></>}

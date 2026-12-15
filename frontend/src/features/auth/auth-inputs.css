@@ -1,0 +1,11 @@
+.invite-single-field{position:relative;width:min(100%,276px)}
+.invite-code-boxes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.invite-code-boxes span{display:grid;place-items:center;min-height:50px;border:1px solid #393940;border-radius:11px;background:#101010;color:#eee;font:700 20px ui-monospace,monospace}
+.invite-single-field input{position:absolute!important;inset:0;opacity:0;cursor:text}
+.invite-single-field:focus-within .current{border-color:#777bc7;box-shadow:0 0 0 2px rgb(71 74 137 / 22%)}
+.auth-field.has-error .invite-code-boxes span{border-color:#e66a72}
+fieldset.auth-field{min-width:0;margin:0;padding:0;border:0}
+fieldset.auth-field legend{padding:0;margin-bottom:7px;color:#bbb;font-size:11px}
+.jalali-birth-inputs{grid-template-columns:1fr 1fr 1.4fr}
+.jalali-birth-inputs input{min-width:0;text-align:center}
+.jalali-birth-inputs input::placeholder{color:#777}

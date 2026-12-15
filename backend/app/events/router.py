@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +13,7 @@ from app.auth.sessions import verify_session
 from app.core.database import get_session
 from app.core.settings import settings
 from app.events.models import Event, EventRegistration
+from app.events.receipts import MAX_RECEIPT_BYTES, validate_receipt
 from app.events.schemas import PublicEvent
 from app.social.models import Block
 
@@ -316,14 +318,11 @@ async def submit_registration_receipt(
         or registration.reserved_until <= datetime.now(UTC)
     ):
         raise HTTPException(status_code=409, detail={"code": "payment_reservation_expired"})
-    if file.content_type != "image/webp":
-        raise HTTPException(status_code=415, detail={"code": "receipt_must_be_webp"})
-    data = await file.read(settings.max_upload_bytes + 1)
-    if len(data) > settings.max_upload_bytes:
+    data = await file.read(MAX_RECEIPT_BYTES + 1)
+    if len(data) > MAX_RECEIPT_BYTES:
         raise HTTPException(status_code=413, detail={"code": "receipt_too_large"})
-    if len(data) < 16 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
-        raise HTTPException(status_code=415, detail={"code": "invalid_webp_image"})
-    filename = f"{registration.id.hex}-{int(datetime.now(UTC).timestamp())}.webp"
+    extension = await run_in_threadpool(validate_receipt, data)
+    filename = f"{registration.id.hex}-{uuid4().hex}{extension}"
     folder = Path(settings.uploads_directory).parent / "private-event-receipts"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / filename).write_bytes(data)

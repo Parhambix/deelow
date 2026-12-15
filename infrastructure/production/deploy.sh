@@ -7,7 +7,6 @@ COMPOSE_FILE="$ROOT_DIR/docker-compose.production.yml"
 ENV_FILE="$ROOT_DIR/.env"
 BACKUP_DIR="${DEELOW_BACKUP_DIR:-/var/backups/deelow}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-PG_IMAGE="postgres:18.4-alpine"
 compose=(docker compose --project-name deelow-production --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 
 [[ -s "$ENV_FILE" ]] || { echo "Missing production .env" >&2; exit 1; }
@@ -37,9 +36,12 @@ for service in postgres redis; do
     exit 1
   }
 done
+postgres_id="$("${compose[@]}" ps --status running -q postgres)"
+PG_IMAGE="$(docker inspect --format '{{.Image}}' "$postgres_id")"
+docker image inspect "$PG_IMAGE" >/dev/null
 revision="$("${compose[@]}" exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT version_num FROM alembic_version"')"
 case "$revision" in
-  20261209_0008|20261209_0009|20261215_0010) ;;
+  20261209_0009|20261215_0010) ;;
   *) echo "Unexpected database revision; refusing to run historical migrations" >&2; exit 1 ;;
 esac
 # Run checks in disposable containers without access to production services.

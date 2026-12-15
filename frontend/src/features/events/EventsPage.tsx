@@ -6,6 +6,7 @@ import { Dialog } from '../../components/Dialog'
 import { fetchAuthSession } from '../../services/auth'
 import { eventCoverUrl, fetchEventParticipants, fetchPublicEvents, formatTehranDate, formatToman, startEventRegistration, submitEventReceipt, type EventRegistrationResponse, type PublicEvent } from '../../services/events'
 import './event-cover.css'
+import './receipt.css'
 import './event-organizer.css'
 
 const stages = [
@@ -21,6 +22,7 @@ export function EventsPage() {
   const [registrationBusy, setRegistrationBusy] = useState(false)
   const [registrationError, setRegistrationError] = useState('')
   const [paymentReference, setPaymentReference] = useState('')
+  const [receiptFile, setReceiptFile] = useState<File | null>(null)
   const eventsQuery = useQuery({
     queryKey: ['public-events'],
     queryFn: ({ signal }) => fetchPublicEvents(undefined, signal),
@@ -43,18 +45,14 @@ export function EventsPage() {
     catch (error) { setRegistrationError(error instanceof Error ? error.message : 'ثبت‌نام انجام نشد.') }
     finally { setRegistrationBusy(false) }
   }
-  async function uploadReceipt(file?: File) {
-    if (!file || !registration?.registration_id) return
+  async function uploadReceipt() {
+    if (!receiptFile || !registration?.registration_id) return
+    if (receiptFile.size > 8 * 1024 * 1024) { setRegistrationError('حجم رسید باید حداکثر ۸ مگابایت باشد.'); return }
     setRegistrationBusy(true); setRegistrationError('')
     try {
-      const bitmap = await createImageBitmap(file)
-      const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = Math.round(1200 * bitmap.height / bitmap.width)
-      const context = canvas.getContext('2d'); if (!context) throw new Error('پردازش تصویر ممکن نشد.')
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close()
-      const webp = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('تبدیل تصویر انجام نشد.')), 'image/webp', 0.84))
-      const receipt = new File([webp], 'receipt.webp', { type: 'image/webp' })
-      const result = await submitEventReceipt(registration.registration_id, receipt, paymentReference.trim())
+      const result = await submitEventReceipt(registration.registration_id, receiptFile, paymentReference.trim())
       setRegistration({ ...registration, status: result.status })
+      setReceiptFile(null)
     } catch (error) { setRegistrationError(error instanceof Error ? error.message : 'ارسال رسید انجام نشد.') }
     finally { setRegistrationBusy(false) }
   }
@@ -62,7 +60,7 @@ export function EventsPage() {
   function eventDetails(event: PublicEvent) {
     return <article className="event-card" key={event.slug}>
       <div className="event-card-art"><img src={eventCoverUrl(event.cover_media_key)} alt={`تصویر رویداد ${event.title}`} loading="lazy" decoding="async" /><span>{event.stage}</span><span className="event-art-orbit" /></div>
-      <div className="event-card-body"><span className="section-kicker">{event.stage}</span><h3>{event.title}</h3><p>{event.description}</p><div className="event-card-footer"><span>{formatTehranDate(event.starts_at) ?? 'جزئیات زمان اعلام می‌شود'}</span><strong>{event.payment_required ? formatToman(event.price_toman) : 'پرداخت قبلاً انجام شده'}</strong></div>{event.female_capacity !== null && event.female_capacity !== undefined && event.male_capacity !== null && event.male_capacity !== undefined && <div className="event-capacity-preview"><span className={(event.female_registered ?? 0) >= event.female_capacity ? 'full' : ''}><Venus size={14} /> دختر {event.female_registered ?? 0}/{event.female_capacity}</span><span className={(event.male_registered ?? 0) >= event.male_capacity ? 'full' : ''}><Mars size={14} /> پسر {event.male_registered ?? 0}/{event.male_capacity}</span></div>}<button className="button button-primary event-detail-button" onClick={() => { setSelectedEvent(event); setRegistration(null); setRegistrationError(''); setPaymentReference('') }}>جزئیات رویداد</button></div>
+      <div className="event-card-body"><span className="section-kicker">{event.stage}</span><h3>{event.title}</h3><p>{event.description}</p><div className="event-card-footer"><span>{formatTehranDate(event.starts_at) ?? 'جزئیات زمان اعلام می‌شود'}</span><strong>{event.payment_required ? formatToman(event.price_toman) : 'پرداخت قبلاً انجام شده'}</strong></div>{event.female_capacity !== null && event.female_capacity !== undefined && event.male_capacity !== null && event.male_capacity !== undefined && <div className="event-capacity-preview"><span className={(event.female_registered ?? 0) >= event.female_capacity ? 'full' : ''}><Venus size={14} /> دختر {event.female_registered ?? 0}/{event.female_capacity}</span><span className={(event.male_registered ?? 0) >= event.male_capacity ? 'full' : ''}><Mars size={14} /> پسر {event.male_registered ?? 0}/{event.male_capacity}</span></div>}<button className="button button-primary event-detail-button" onClick={() => { setSelectedEvent(event); setRegistration(null); setRegistrationError(''); setPaymentReference(''); setReceiptFile(null) }}>جزئیات رویداد</button></div>
     </article>
   }
 
@@ -96,7 +94,17 @@ export function EventsPage() {
           {registration?.status === 'waitlisted' && <div className="event-registration-note">ظرفیت گروه شما تکمیل است؛ در فهرست انتظار قرار گرفتی.</div>}
           {registration?.status === 'confirmed' && <div className="event-registration-note success"><Check size={16} />ثبت‌نامت در این رویداد قطعی شد.</div>}
           {registration?.status === 'payment_submitted' && <div className="event-registration-note">رسید پرداخت ارسال شد و در انتظار بررسی ادمین است. نتیجه برایت اعلام می‌شود.</div>}
-          {registration?.status === 'awaiting_payment' && registration.payment && <div className="event-payment-panel"><h3>پرداخت کارت‌به‌کارت</h3><p>مبلغ <strong>{formatToman(registration.payment.amount_toman)}</strong> را به کارت زیر واریز و تصویر رسید را ارسال کن.</p><div><span>بانک</span><strong>{registration.payment.bank_name}</strong></div><div><span>به نام</span><strong>{registration.payment.card_holder}</strong></div><div><span>شماره کارت</span><strong dir="ltr">{registration.payment.card_number}</strong></div><label>کد پیگیری (اختیاری)<input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} maxLength={100} /></label><label className="event-receipt-upload"><span>بارگذاری رسید پرداخت (عکس به WebP تبدیل می‌شود)</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => void uploadReceipt(e.target.files?.[0])} disabled={registrationBusy} /></label></div>}
+          {registration?.status === 'awaiting_payment' && registration.payment && <div className="event-payment-panel"><h3>پرداخت کارت‌به‌کارت</h3><p>مبلغ <strong>{formatToman(registration.payment.amount_toman)}</strong> را به کارت زیر واریز و تصویر رسید را ارسال کن.</p><div><span>بانک</span><strong>{registration.payment.bank_name}</strong></div><div><span>به نام</span><strong>{registration.payment.card_holder}</strong></div><div><span>شماره کارت</span><strong dir="ltr">{registration.payment.card_number}</strong></div><label>کد پیگیری (اختیاری)<input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} maxLength={100} /></label><div className="event-receipt-actions"><label className="button button-secondary event-receipt-select">انتخاب عکس رسید
+            <input type="file" accept="image/jpeg,image/png,image/webp" disabled={registrationBusy} onChange={(e) => {
+              const file = e.target.files?.[0] ?? null
+              setRegistrationError('')
+              if (file && file.size > 8 * 1024 * 1024) { setReceiptFile(null); setRegistrationError('حجم رسید باید حداکثر ۸ مگابایت باشد.'); e.target.value = ''; return }
+              setReceiptFile(file)
+            }} />
+          </label>{receiptFile && <small>{receiptFile.name}</small>}
+          <button type="button" className="button button-primary" disabled={!receiptFile || registrationBusy} onClick={() => void uploadReceipt()}>
+            {registrationBusy ? 'در حال ارسال…' : 'ارسال رسید پرداخت'}
+          </button></div></div>}
           {registrationError && <div className="auth-error" role="alert">{registrationError}</div>}
           {!registration && <button className="button button-primary event-register-cta" onClick={() => void beginRegistration()} disabled={registrationBusy}>{registrationBusy ? <Clock3 size={16} /> : null}{registrationBusy ? 'در حال بررسی ظرفیت…' : 'ثبت‌نام در رویداد'}</button>}
           {registration?.status === 'awaiting_payment' && <p className="event-reservation-note">جای تو تا ۲۰ دقیقه رزرو شده است. رسید را در این مهلت ارسال کن.</p>}

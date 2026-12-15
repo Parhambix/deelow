@@ -1,0 +1,4 @@
+.profile-showcase-content{padding-top:16px}
+.profile-inline-photo{margin:8px 0 16px;overflow:hidden;border-radius:16px;background:#202020}
+.profile-inline-photo img{display:block;width:100%;aspect-ratio:4/5;object-fit:cover}
+@media(max-width:600px){.profile-showcase-content{padding-top:12px}.profile-inline-photo{border-radius:13px}}

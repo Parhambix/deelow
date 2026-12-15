@@ -1,4 +1,4 @@
-FROM python:3.13.16-slim AS runtime
+FROM python:3.13-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 RUN groupadd --system --gid 10001 deelow && useradd --system --uid 10001 --gid deelow --create-home deelow
