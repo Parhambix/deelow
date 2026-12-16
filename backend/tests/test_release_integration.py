@@ -9,7 +9,7 @@ import httpx
 import pytest
 from argon2 import PasswordHasher
 
-from app.auth.models import User
+from app.auth.models import ProfilePhoto, User
 from app.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, create_session
 from app.core.admin_auth import (
     CSRF_COOKIE as ADMIN_CSRF_COOKIE,
@@ -171,3 +171,36 @@ async def test_login_and_admin_access_controls(people):
             f"/api/v1/admin/users/{users[0].id}/role", json={"role": "admin"}
         )
         assert response.status_code == 403
+
+@pytest.mark.asyncio
+async def test_profile_photo_order_preserves_files_and_primary(people):
+    users, _ = people
+    photos = [
+        ProfilePhoto(
+            user_id=users[0].id, slot=slot, file_name=f"{uuid4().hex}.webp", status="approved"
+        )
+        for slot in (1, 2, 6)
+    ]
+    async with SessionFactory() as session:
+        session.add_all(photos)
+        await session.commit()
+
+    async with client_for(users[0]) as client:
+        endpoint = "/api/v1/auth/profile-photos/reorder"
+        assert (await client.post(endpoint, json={"from_slot": 1, "to_slot": 3})).status_code == 409
+        swapped = await client.post(endpoint, json={"from_slot": 1, "to_slot": 2})
+        assert swapped.status_code == 200
+        assert {p["slot"]: p["id"] for p in swapped.json()["photos"]}[1] == str(photos[1].id)
+        moved = await client.post(endpoint, json={"from_slot": 6, "to_slot": 3})
+        assert moved.status_code == 200
+        assert {p["slot"]: p["id"] for p in moved.json()["photos"]}[3] == str(photos[2].id)
+        client.headers.pop("X-CSRF-Token")
+        assert (await client.post(endpoint, json={"from_slot": 2, "to_slot": 3})).status_code == 403
+
+    async with client_for(users[1]) as client:
+        assert (await client.post(endpoint, json={"from_slot": 1, "to_slot": 2})).status_code == 400
+    async with SessionFactory() as session:
+        user = await session.get(User, users[0].id)
+        stored = [await session.get(ProfilePhoto, photo.id) for photo in photos]
+        assert user.profile_status == "pending"
+        assert [photo.file_name for photo in stored] == [photo.file_name for photo in photos]

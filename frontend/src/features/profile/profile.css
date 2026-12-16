@@ -37,9 +37,6 @@
 .profile-showcase-hero{position:relative;isolation:isolate;aspect-ratio:4/5;overflow:visible;background:radial-gradient(ellipse at 50% 25%,#3b3b56,#171719 68%)}
 .profile-showcase-main-image{position:absolute;inset:0;width:100%;height:100%;border-radius:21px 21px 0 0;object-fit:cover}
 .profile-showcase-empty{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:12px;color:#9696a5;font-size:12px;text-align:center}
-.profile-showcase-top{position:absolute;z-index:3;top:14px;right:14px;left:14px;display:flex;align-items:center;justify-content:space-between;color:#fff;text-shadow:0 1px 5px #000;font:600 11px Arial,sans-serif;direction:ltr}
-.profile-showcase-controls{display:flex;gap:8px}
-.profile-showcase-controls button{display:grid;width:36px;height:36px;place-items:center;border:1px solid rgb(255 255 255 / 35%);border-radius:50%;background:rgb(10 10 10 / 48%);color:white;cursor:pointer;backdrop-filter:blur(8px)}
 .profile-showcase-overlay{position:absolute;z-index:2;right:0;bottom:0;left:0;display:grid;gap:7px;padding:72px 20px 20px;background:linear-gradient(180deg,transparent 0%,rgb(0 0 0 / 79%) 100%);color:white}
 .profile-showcase-heading{display:flex;align-items:baseline;gap:9px}
 .profile-showcase-heading h2{margin:0;font-size:clamp(25px,7vw,34px);font-weight:780;letter-spacing:-.6px}
@@ -47,8 +44,6 @@
 .profile-showcase-subline{display:flex;align-items:center;gap:12px;color:#eee;font-size:12px}
 .profile-showcase-subline span{display:inline-flex;align-items:center;gap:5px}
 .profile-showcase-subline svg{color:#efcf89}
-.profile-showcase-avatar{position:absolute;z-index:4;right:18px;bottom:-29px;width:72px;height:72px;overflow:hidden;border:3px solid #eee;border-radius:50%;background:#222;box-shadow:0 4px 16px rgb(0 0 0 / 38%)}
-.profile-showcase-avatar img{width:100%;height:100%;object-fit:cover}
 .profile-showcase-content{display:grid;gap:0;padding:40px 18px 14px}
 .profile-showcase-section{padding:16px 2px;border-top:1px solid #2b2b2b}
 .profile-showcase-section:first-child{border-top:0}
@@ -70,7 +65,7 @@
 .profile-public-unavailable{display:grid;min-height:45dvh;align-content:center;justify-items:center;text-align:center}
 .profile-public-unavailable h1{font-size:20px}
 .profile-public-unavailable p{color:#999;font-size:12px}
-@media(max-width:600px){.profile-showcase{margin-top:14px}.profile-showcase-card{border-radius:18px}.profile-showcase-hero{aspect-ratio:4/5}.profile-showcase-main-image{border-radius:17px 17px 0 0}.profile-showcase-overlay{padding-inline:16px}.profile-showcase-content{padding:40px 14px 12px}.profile-showcase-avatar{right:15px;width:66px;height:66px;bottom:-26px}.profile-showcase-section{padding:14px 1px}.profile-showcase-chips{gap:6px}.profile-showcase-chips>span{font-size:9px;padding-inline:9px}.profile-public-page{padding-inline:14px}}
+@media(max-width:600px){.profile-showcase{margin-top:14px}.profile-showcase-card{border-radius:18px}.profile-showcase-hero{aspect-ratio:4/5}.profile-showcase-main-image{border-radius:17px 17px 0 0}.profile-showcase-overlay{padding-inline:16px}.profile-showcase-content{padding:40px 14px 12px}.profile-showcase-section{padding:14px 1px}.profile-showcase-chips{gap:6px}.profile-showcase-chips>span{font-size:9px;padding-inline:9px}.profile-public-page{padding-inline:14px}}
 
 .profile-edit-details-link{display:inline-flex;align-self:flex-start;margin-top:12px;padding:8px 0;color:#d5ca9d;text-decoration:none;font-size:11px}.profile-edit-details-link:hover{color:#f2d879}
 .profile-action-notice,.profile-action-error{margin:12px 0;padding:10px 12px;border:1px solid #383838;border-radius:12px;color:var(--text);font-size:12px;line-height:1.7}.profile-action-notice{border-color:rgb(74 201 148 / 25%);background:rgb(74 201 148 / 8%);color:#b4ebd2}.profile-action-error{border-color:rgb(240 92 92 / 30%);background:rgb(240 92 92 / 8%);color:#f5bbbb}.public-profile-actions{position:sticky;z-index:5;bottom:calc(84px + env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:18px -8px 0;padding:10px 8px;border:1px solid rgb(255 255 255 / 7%);border-radius:18px;background:rgb(20 20 20 / 94%);backdrop-filter:blur(14px)}.public-profile-actions .button{width:100%;min-height:48px}

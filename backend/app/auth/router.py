@@ -89,6 +89,12 @@ class LoginInput(BaseModel):
         return normalize_phone(value)
 
 
+class PhotoReorderInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_slot: int = Field(ge=1, le=6)
+    to_slot: int = Field(ge=1, le=6)
+
+
 class OnboardingInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     display_name: str = Field(min_length=2, max_length=80)
@@ -724,6 +730,9 @@ async def delete_profile_photo(
     photo_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
     user_id = _user_id(request, csrf=True)
+    user = await session.scalar(select(User).where(User.id == user_id).with_for_update())
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail={"code": "auth_required"})
     photo = await session.scalar(
         select(ProfilePhoto).where(ProfilePhoto.id == photo_id, ProfilePhoto.user_id == user_id)
     )
@@ -732,10 +741,8 @@ async def delete_profile_photo(
     if photo.slot == 1:
         raise HTTPException(status_code=409, detail={"code": "primary_photo_required"})
     path = Path(settings.uploads_directory).parent / "private-profile-photos" / photo.file_name
-    user = await session.get(User, user_id)
-    if user is not None:
-        user.profile_status = "pending"
-        user.profile_review_reason = None
+    user.profile_status = "pending"
+    user.profile_review_reason = None
     await session.delete(photo)
     await session.commit()
     try:
@@ -940,6 +947,52 @@ async def approved_profile_image(
     )
 
 
+@router.post("/profile-photos/reorder")
+async def reorder_profile_photos(
+    payload: PhotoReorderInput, request: Request, session: AsyncSession = Depends(get_session)
+):
+    user_id = _user_id(request, csrf=True)
+    user = await session.scalar(select(User).where(User.id == user_id).with_for_update())
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail={"code": "auth_required"})
+    photos = (
+        await session.scalars(
+            select(ProfilePhoto)
+            .where(ProfilePhoto.user_id == user_id)
+            .order_by(ProfilePhoto.slot)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    by_slot = {photo.slot: photo for photo in photos}
+    source, target = by_slot.get(payload.from_slot), by_slot.get(payload.to_slot)
+    if source is None or payload.from_slot == payload.to_slot:
+        raise HTTPException(status_code=400, detail={"code": "invalid_photo_order"})
+    if payload.from_slot == 1 and target is None:
+        raise HTTPException(status_code=409, detail={"code": "primary_photo_required"})
+    # Free the source slot before moving the target, preserving the unique constraint.
+    source.slot = 0
+    await session.flush()
+    if target is not None:
+        target.slot = payload.from_slot
+        await session.flush()
+    source.slot = payload.to_slot
+    user.profile_status = "pending"
+    user.profile_review_reason = None
+    await session.commit()
+    return {
+        "photos": [
+            {
+                "id": str(photo.id),
+                "slot": photo.slot,
+                "status": photo.status,
+                "review_reason": photo.review_reason,
+                "image_url": f"/api/v1/auth/profile-photos/{photo.id}/image",
+            }
+            for photo in sorted(photos, key=lambda item: item.slot)
+        ]
+    }
+
+
 @router.post("/profile-photos", status_code=201)
 async def upload_profile_photo(
     slot: int,
@@ -948,7 +1001,7 @@ async def upload_profile_photo(
     session: AsyncSession = Depends(get_session),
 ):
     user_id = _user_id(request, csrf=True)
-    if not 1 <= slot <= 4:
+    if not 1 <= slot <= 6:
         raise HTTPException(status_code=400, detail={"code": "invalid_photo_slot"})
     user = await session.get(User, user_id)
     if user is None or not user.is_active:
