@@ -20,6 +20,7 @@ from app.core.admin_auth import CSRF_COOKIE, SESSION_COOKIE, create_session, ver
 from app.core.database import get_session
 from app.core.settings import settings
 from app.events.models import Event, EventRegistration
+from app.events.queries import registration_counts
 from app.events.receipts import RECEIPT_TYPES
 from app.social.models import Like, Match
 
@@ -173,27 +174,13 @@ async def list_admin_events(
     events = (
         await session.scalars(select(Event).order_by(Event.created_at.desc(), Event.id.desc()))
     ).all()
-    now = datetime.now(UTC)
+    counts = await registration_counts(session, [event.id for event in events])
     response = []
     for event in events:
-        counts = (
-            await session.execute(
-                select(EventRegistration.gender, func.count(EventRegistration.id))
-                .where(
-                    EventRegistration.event_id == event.id,
-                    EventRegistration.status.in_(["confirmed", "payment_submitted"])
-                    | and_(
-                        EventRegistration.status == "awaiting_payment",
-                        EventRegistration.reserved_until > now,
-                    ),
-                )
-                .group_by(EventRegistration.gender)
-            )
-        ).all()
-        grouped = {gender: count for gender, count in counts}
         row = AdminEvent.model_validate(event).model_dump()
         row.update(
-            female_registered=grouped.get("female", 0), male_registered=grouped.get("male", 0)
+            female_registered=counts.get((event.id, "female"), 0),
+            male_registered=counts.get((event.id, "male"), 0),
         )
         response.append(row)
     return response

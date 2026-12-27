@@ -19,7 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.images import normalize_profile_photo
 from app.auth.models import Invitation, ProfilePhoto, User, UserNotification
-from app.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, create_session, verify_session
+from app.auth.sessions import (
+    CSRF_COOKIE,
+    SESSION_COOKIE,
+    set_session_cookies,
+    verify_session,
+)
 from app.core.database import get_session
 from app.core.settings import settings
 from app.events.models import EventRegistration
@@ -358,20 +363,6 @@ def _age_limit() -> date:
     return datetime.now(ZoneInfo("Asia/Tehran")).date()
 
 
-def _set_cookies(response: Response, user_id):
-    session, csrf = create_session(user_id)
-    common = {
-        "max_age": 86_400,
-        "secure": settings.admin_cookie_secure or settings.app_env == "production",
-        "samesite": "lax",
-    }
-    response.delete_cookie(
-        SESSION_COOKIE, path="/api/v1/auth", secure=common["secure"], samesite=common["samesite"]
-    )
-    response.set_cookie(SESSION_COOKIE, session, httponly=True, path="/api/v1", **common)
-    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, path="/", **common)
-
-
 def _session_payload(user: User) -> dict[str, object]:
     return {
         "authenticated": True,
@@ -459,7 +450,7 @@ async def register(
         invitation.redeemed_count += 1
         session.add(user)
         await session.flush()
-    _set_cookies(response, user.id)
+    set_session_cookies(response, user.id)
     return _session_payload(user)
 
 
@@ -481,7 +472,7 @@ async def login(
     if not valid or user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "invalid_credentials"})
     attempts.pop(key, None)
-    _set_cookies(response, user.id)
+    set_session_cookies(response, user.id)
     return _session_payload(user)
 
 
@@ -492,21 +483,10 @@ async def get_current_session(
     user = await session.get(User, _user_id(request))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
-    # Older sessions were scoped to /api/v1/auth, so event registration never received them.
-    token = request.cookies.get(SESSION_COOKIE)
-    if token:
-        common = {
-            "max_age": 86_400,
-            "secure": settings.admin_cookie_secure or settings.app_env == "production",
-            "samesite": "lax",
-        }
-        response.delete_cookie(
-            SESSION_COOKIE,
-            path="/api/v1/auth",
-            secure=common["secure"],
-            samesite=common["samesite"],
-        )
-        response.set_cookie(SESSION_COOKIE, token, httponly=True, path="/api/v1", **common)
+    # Renew the signed expiry and both browser cookies together only after a
+    # valid, active account was verified. Keep CSRF stable across concurrent
+    # requests so an in-flight write does not fail during renewal.
+    set_session_cookies(response, user.id, existing_csrf=request.cookies.get(CSRF_COOKIE))
     return _session_payload(user)
 
 

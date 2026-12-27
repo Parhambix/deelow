@@ -13,6 +13,7 @@ from app.auth.sessions import verify_session
 from app.core.database import get_session
 from app.core.settings import settings
 from app.events.models import Event, EventRegistration
+from app.events.queries import registration_counts
 from app.events.receipts import MAX_RECEIPT_BYTES, validate_receipt
 from app.events.schemas import PublicEvent
 from app.social.models import Block
@@ -24,37 +25,20 @@ def _registration_user(request: Request, csrf: bool = False) -> UUID:
     return verify_session(request, require_csrf=csrf)
 
 
-async def _public_event(event: Event, session: AsyncSession) -> PublicEvent:
-    now = datetime.now(UTC)
-    female = await session.scalar(
-        select(func.count(EventRegistration.id)).where(
-            EventRegistration.event_id == event.id,
-            EventRegistration.gender == "female",
-            EventRegistration.status.in_(["confirmed", "payment_submitted"])
-            | and_(
-                EventRegistration.status == "awaiting_payment",
-                EventRegistration.reserved_until > now,
-            ),
+async def _public_events(events: list[Event], session: AsyncSession) -> list[PublicEvent]:
+    if not events:
+        return []
+    counts = await registration_counts(session, [event.id for event in events])
+    return [
+        PublicEvent.model_validate(
+            {
+                **{column.name: getattr(event, column.name) for column in Event.__table__.columns},
+                "female_registered": counts.get((event.id, "female"), 0),
+                "male_registered": counts.get((event.id, "male"), 0),
+            }
         )
-    )
-    male = await session.scalar(
-        select(func.count(EventRegistration.id)).where(
-            EventRegistration.event_id == event.id,
-            EventRegistration.gender == "male",
-            EventRegistration.status.in_(["confirmed", "payment_submitted"])
-            | and_(
-                EventRegistration.status == "awaiting_payment",
-                EventRegistration.reserved_until > now,
-            ),
-        )
-    )
-    return PublicEvent.model_validate(
-        {
-            **{column.name: getattr(event, column.name) for column in Event.__table__.columns},
-            "female_registered": female or 0,
-            "male_registered": male or 0,
-        }
-    )
+        for event in events
+    ]
 
 
 @router.get("", response_model=list[PublicEvent])
@@ -78,7 +62,7 @@ async def list_events(
         statement = statement.where(Event.starts_at <= starts_before)
     statement = statement.order_by(Event.starts_at.asc().nulls_last(), Event.id.desc()).limit(limit)
     events = (await session.scalars(statement)).all()
-    return [await _public_event(event, session) for event in events]
+    return await _public_events(list(events), session)
 
 
 @router.get("/{slug}", response_model=PublicEvent)
@@ -88,7 +72,7 @@ async def get_event(slug: str, session: AsyncSession = Depends(get_session)) -> 
     )
     if event is None:
         raise HTTPException(status_code=404, detail={"code": "event_not_found"})
-    return await _public_event(event, session)
+    return (await _public_events([event], session))[0]
 
 
 @router.get("/{slug}/participants")
@@ -145,15 +129,24 @@ async def public_event_participants(
             .order_by(EventRegistration.created_at.asc())
         )
     ).all()
+    photos_by_user: dict[UUID, ProfilePhoto] = {}
+    if rows:
+        photos = (
+            await session.scalars(
+                select(ProfilePhoto)
+                .where(
+                    ProfilePhoto.user_id.in_([user.id for _, user in rows]),
+                    ProfilePhoto.status == "approved",
+                )
+                .order_by(ProfilePhoto.slot)
+            )
+        ).all()
+        for photo in photos:
+            photos_by_user.setdefault(photo.user_id, photo)
     participants = []
+    today = datetime.now(UTC).date()
     for registration, user in rows:
-        photo = await session.scalar(
-            select(ProfilePhoto)
-            .where(ProfilePhoto.user_id == user.id, ProfilePhoto.status == "approved")
-            .order_by(ProfilePhoto.slot)
-            .limit(1)
-        )
-        today = datetime.now(UTC).date()
+        photo = photos_by_user.get(user.id)
         age = (
             today.year
             - user.birth_date.year

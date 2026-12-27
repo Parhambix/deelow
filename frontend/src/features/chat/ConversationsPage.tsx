@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ban, Heart, LoaderCircle, Send, ShieldCheck, UserRound, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { authApiUrl, fetchAuthSession } from '../../services/auth'
+import { authApiUrl, fetchOptionalAuthSession } from '../../services/auth'
 import { blockProfile, fetchMatches, fetchMessages, sendMessage, unmatch, type SocialMatch } from '../../services/social'
 import './conversations.css'
 
@@ -15,7 +15,7 @@ export function ConversationsPage() {
 
   const sessionQuery = useQuery({
     queryKey: ['auth-session'],
-    queryFn: fetchAuthSession,
+    queryFn: ({ signal }) => fetchOptionalAuthSession(signal),
     retry: false,
     staleTime: 60_000,
   })

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, Download, Heart, MessageCircle, Sparkles, UserRound, WifiOff, X } from 'lucide-react'
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation } from 'react-router-dom'
 import { BrandMark } from '../components/BrandMark'
 import { Dialog } from '../components/Dialog'
 import { PWAUpdatePrompt } from '../components/PWAUpdatePrompt'
-import { authRequest, fetchAuthSession } from '../services/auth'
+import { authRequest, fetchOptionalAuthSession, isAuthRequired } from '../services/auth'
 import './notifications.css'
 
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }
@@ -24,7 +24,18 @@ export function AppShell() {
   const location = useLocation()
   const queryClient = useQueryClient()
   const [online, setOnline] = useState(navigator.onLine)
-  const [signedIn, setSignedIn] = useState(false)
+  const sessionQuery = useQuery({
+    queryKey: ['auth-session'],
+    queryFn: ({ signal }) => fetchOptionalAuthSession(signal),
+    staleTime: 60_000,
+    retry: false,
+    refetchInterval: 5 * 60_000,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  })
+  const signedIn = Boolean(sessionQuery.data?.authenticated)
+  const userId = sessionQuery.data?.user.id
+  const previousUserId = useRef<string | undefined>(undefined)
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notificationToast, setNotificationToast] = useState<NotificationItem | null>(null)
   const [notificationError, setNotificationError] = useState('')
@@ -35,48 +46,66 @@ export function AppShell() {
   const [installed, setInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone)))
   const unreadCount = notifications.filter((item) => !item.read).length
 
+  // Clear only authenticated data when the server confirms expiry or the
+  // account changes. Never cancel the public events request on network errors.
   useEffect(() => {
+    if (sessionQuery.data === undefined) return
+    if (!userId || (previousUserId.current && previousUserId.current !== userId)) {
+      for (const key of ['social-likes', 'social-matches', 'social-discover', 'social-messages', 'event-participants']) {
+        queryClient.removeQueries({ queryKey: [key] })
+      }
+    }
+    previousUserId.current = userId
+  }, [sessionQuery.data, userId, queryClient])
+
+  useEffect(() => {
+    setNotifications([])
+    setNotificationToast(null)
+    setNotificationError('')
+    seenNotificationIds.current.clear()
+    if (!signedIn) return
+
     let active = true
     let initialized = false
     let refreshing = false
     const controller = new AbortController()
     const refreshNotifications = async () => {
-      if (refreshing) return
+      if (refreshing || document.hidden || !navigator.onLine) return
       refreshing = true
       try {
-        try {
-          await fetchAuthSession()
-          if (!active) return
-          setSignedIn(true)
-        } catch {
-          if (!active) return
-          setSignedIn(false)
-          setNotifications([])
-          setNotificationToast(null)
-          seenNotificationIds.current.clear()
-          queryClient.clear()
-          return
-        }
-        try {
-          const result = await authRequest<NotificationsResponse>('/notifications', { signal: controller.signal })
-          if (!active) return
-          const fresh = initialized ? result.items.filter((item) => !seenNotificationIds.current.has(item.id)) : []
-          result.items.forEach((item) => seenNotificationIds.current.add(item.id))
-          setNotifications(result.items)
-          if (fresh[0]) setNotificationToast(fresh[0])
-          setNotificationError('')
-          initialized = true
-        } catch {
-          if (active && !controller.signal.aborted) setNotificationError('اعلان‌ها به‌روز نشدند؛ دوباره تلاش کن.')
-        }
+        const result = await authRequest<NotificationsResponse>('/notifications', { signal: controller.signal })
+        if (!active) return
+        const fresh = initialized ? result.items.filter((item) => !seenNotificationIds.current.has(item.id)) : []
+        result.items.forEach((item) => seenNotificationIds.current.add(item.id))
+        setNotifications(result.items)
+        if (fresh[0]) setNotificationToast(fresh[0])
+        setNotificationError('')
+        initialized = true
+      } catch (error) {
+        if (!active || controller.signal.aborted) return
+        // Confirm an actual 401 against the session endpoint; a 5xx/timeout
+        // leaves both the existing sign-in state and query data intact.
+        if (isAuthRequired(error)) void queryClient.invalidateQueries({ queryKey: ['auth-session'] })
+        setNotificationError('اعلان‌ها به‌روز نشدند؛ دوباره تلاش کن.')
       } finally {
         refreshing = false
       }
     }
-    const onVisibilityChange = () => { if (!document.hidden) void refreshNotifications() }
+    const resume = () => { if (!document.hidden) void refreshNotifications() }
     void refreshNotifications()
-    const poll = window.setInterval(() => { if (!document.hidden) void refreshNotifications() }, 5_000)
-    document.addEventListener('visibilitychange', onVisibilityChange)
+    const poll = window.setInterval(resume, 5_000)
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    return () => {
+      active = false
+      controller.abort()
+      window.clearInterval(poll)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
+    }
+  }, [signedIn, userId, queryClient])
+
+  useEffect(() => {
     const onOnline = () => setOnline(true)
     const onOffline = () => setOnline(false)
     const onPrompt = (event: Event) => {
@@ -93,12 +122,8 @@ export function AppShell() {
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('beforeinstallprompt', onPrompt)
       window.removeEventListener('appinstalled', onInstalled)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      window.clearInterval(poll)
-      controller.abort()
-      active = false
     }
-  }, [queryClient])
+  }, [])
 
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !('MSStream' in window)
   const showInstall = !installed && (Boolean(installPrompt) || isIOS)
@@ -136,6 +161,7 @@ export function AppShell() {
         </div>
       </header>
 
+      {online && sessionQuery.isError && <div className="offline-banner" role="status"><WifiOff size={15} /> ارتباط با سرور برقرار نشد. <button className="text-action" onClick={() => void sessionQuery.refetch()}>تلاش دوباره</button></div>}
       {!online && <div className="offline-banner" role="status"><WifiOff size={15} /> اتصال اینترنت قطع است؛ تغییرات تا دریافت تأیید سرور ثبت‌شده محسوب نمی‌شوند.</div>}
       {notificationToast && <div className="notification-toast" role="status"><Bell size={16} /><span>{notificationToast.message}</span><button aria-label="بستن اعلان تازه" onClick={() => setNotificationToast(null)}><X size={15} /></button></div>}
 

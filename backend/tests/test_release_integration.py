@@ -54,7 +54,7 @@ async def people():
     events = [
         Event(
             slug=f"release-check-{suffix}-{i}",
-            title="Release check",
+            title=f"Release check {suffix}",
             stage="spark",
             status="published",
             starts_at=now + timedelta(days=2),
@@ -172,6 +172,7 @@ async def test_login_and_admin_access_controls(people):
         )
         assert response.status_code == 403
 
+
 @pytest.mark.asyncio
 async def test_profile_photo_order_preserves_files_and_primary(people):
     users, _ = people
@@ -204,3 +205,34 @@ async def test_profile_photo_order_preserves_files_and_primary(people):
         stored = [await session.get(ProfilePhoto, photo.id) for photo in photos]
         assert user.profile_status == "pending"
         assert [photo.file_name for photo in stored] == [photo.file_name for photo in photos]
+
+
+@pytest.mark.asyncio
+async def test_public_and_admin_event_capacity_counts(people):
+    _, events = people
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for index, event in enumerate(events):
+            response = await client.get(f"/api/v1/events/{event.slug}")
+            assert response.status_code == 200
+            assert response.json()["female_registered"] == (1 if index == 0 else 0)
+            assert response.json()["male_registered"] == (1 if index == 0 else 0)
+        # Verify the list and the detail return identical occupancy.
+        for index, event in enumerate(events):
+            response = await client.get(
+                "/api/v1/events", params={"search": event.title, "limit": 50}
+            )
+            assert response.status_code == 200
+            listing = {item["slug"]: item for item in response.json()}
+            assert listing[event.slug]["female_registered"] == (1 if index == 0 else 0)
+            assert listing[event.slug]["male_registered"] == (1 if index == 0 else 0)
+        token, csrf = create_admin_session()
+        client.cookies.set(ADMIN_SESSION_COOKIE, token)
+        client.cookies.set(ADMIN_CSRF_COOKIE, csrf)
+        response = await client.get("/api/v1/admin/events")
+        assert response.status_code == 200
+        listing = {item["slug"]: item for item in response.json()}
+        for index, event in enumerate(events):
+            assert listing[event.slug]["female_registered"] == (1 if index == 0 else 0)
+            assert listing[event.slug]["male_registered"] == (1 if index == 0 else 0)

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronUp, LoaderCircle, Sparkles } from 'lucide-react'
-import { authRequest, fetchAuthSession } from '../../services/auth'
+import { authRequest, fetchAuthSession, isAuthRequired } from '../../services/auth'
 import './auth.css'
 import { PhotoPicker } from './PhotoPicker'
 import { interestCatalog, labelForInterest } from './interestCatalog'
@@ -26,6 +26,7 @@ export function OnboardingPage() {
   const [searchParams] = useSearchParams()
   const editing = searchParams.get('edit') === '1'
   const [checking, setChecking] = useState(true)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [data, setData] = useState<Onboarding | null>(null)
   const [step, setStep] = useState(1)
   const [name, setName] = useState('')
@@ -40,14 +41,23 @@ export function OnboardingPage() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    Promise.all([fetchAuthSession(), authRequest<Onboarding>('/onboarding')]).then(([session, current]) => {
+    let active = true
+    const controller = new AbortController()
+    setChecking(true); setError('')
+    Promise.all([fetchAuthSession(controller.signal), authRequest<Onboarding>('/onboarding', { signal: controller.signal })]).then(([session, current]) => {
+      if (!active) return
       if (!session.onboarding_required && !editing) { navigate('/app/events', { replace: true }); return }
       setData(current); setName(current.display_name ?? ''); setBio(current.bio ?? ''); setCity(current.city ?? '')
       setGender(current.gender); setPreferences(current.match_preferences); setIntents(current.relationship_intents?.length ? current.relationship_intents : current.relationship_intent ? [current.relationship_intent] : [])
       setInterests(current.interests)
       setStep(editing ? 4 : current.profile_submitted ? Math.min(8, Math.max(4, current.onboarding_step)) : 1)
-    }).catch(() => navigate('/login', { replace: true })).finally(() => setChecking(false))
-  }, [navigate, editing])
+    }).catch(error => {
+      if (!active) return
+      if (isAuthRequired(error)) navigate('/login', { replace: true })
+      else setError(error instanceof Error ? error.message : 'ارتباط با سرور برقرار نشد.')
+    }).finally(() => { if (active) setChecking(false) })
+    return () => { active = false; controller.abort() }
+  }, [navigate, editing, loadAttempt])
 
   async function saveDraft(values: { display_name?: string; bio?: string }) {
     if (!Object.values(values).some((value) => value !== undefined)) return
@@ -92,7 +102,8 @@ export function OnboardingPage() {
     else if (!max || values.length < max) setValues([...values, value])
   }
 
-  if (checking || !data) return <main className="auth-loading"><LoaderCircle className="spin" /></main>
+  if (checking) return <main className="auth-loading"><LoaderCircle className="spin" /></main>
+  if (!data) return <main className="auth-page" dir="rtl"><section className="auth-card"><div className="auth-error" role="alert">{error || 'اطلاعات پروفایل بارگذاری نشد.'}</div><button className="auth-submit" onClick={() => setLoadAttempt(attempt => attempt + 1)}>تلاش دوباره</button></section></main>
   const percent = Math.round((step / 8) * 100)
   const skip = () => void saveAndContinue({}, step === 8)
   const footer = (canContinue: boolean, onContinue: () => void, showSkip = false) => <div className="onboarding-actions">

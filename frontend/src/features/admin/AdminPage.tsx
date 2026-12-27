@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { readJson } from '../../services/network'
+import { ApiError } from '../../services/auth'
 import { eventCoverUrl } from '../../services/events'
 import { BrandMark } from '../../components/BrandMark'
 import { ArrowRight, CalendarDays, Check, Copy, DoorOpen, Heart, HeartHandshake, ImagePlus, LoaderCircle, Plus, Save, Search, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
@@ -66,19 +68,25 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   headers.set('Accept', 'application/json')
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   if (init.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken())
-  const response = await fetch(`${API}/api/v1/admin${path}`, { ...init, headers, credentials: 'include' })
+  const url = `${API}/api/v1/admin${path}`
+  const options: RequestInit = { ...init, headers, credentials: 'include' }
+  const { response, data: body } = !init.method || init.method === 'GET'
+    ? await readJson(url, options)
+    : await fetch(url, options).then(async response => ({ response, data: await response.json().catch(() => null) }))
   if (!response.ok) {
-    const body = await response.json().catch(() => null)
     const code = body?.detail?.code
-    throw new Error(code === 'admin_password_not_configured' ? 'رمز ادمین در تنظیمات سرور ثبت نشده است.' : code === 'invalid_credentials' ? 'رمز عبور درست نیست.' : code === 'csrf_validation_failed' ? 'نشست منقضی شده؛ دوباره وارد شو.' : code === 'event_slug_conflict' ? 'این شناسهٔ انگلیسی قبلاً استفاده شده است.' : code === 'admin_auth_required' ? 'برای ادامه دوباره وارد شو.' : body?.detail?.message ?? 'درخواست انجام نشد.')
+    throw new ApiError(code === 'admin_password_not_configured' ? 'رمز ادمین در تنظیمات سرور ثبت نشده است.' : code === 'invalid_credentials' ? 'رمز عبور درست نیست.' : code === 'csrf_validation_failed' ? 'نشست منقضی شده؛ دوباره وارد شو.' : code === 'event_slug_conflict' ? 'این شناسهٔ انگلیسی قبلاً استفاده شده است.' : code === 'admin_auth_required' ? 'برای ادامه دوباره وارد شو.' : body?.detail?.message ?? 'درخواست انجام نشد.', response.status, code)
   }
   if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
+  if (body === null) throw new Error('پاسخ سرور معتبر نیست؛ دوباره تلاش کن.')
+  return body as T
 }
 
 export function AdminPage() {
   const [authenticated, setAuthenticated] = useState(false)
   const [checking, setChecking] = useState(true)
+  const [sessionError, setSessionError] = useState('')
+  const [sessionAttempt, setSessionAttempt] = useState(0)
   const [password, setPassword] = useState('')
   const [events, setEvents] = useState<AdminEvent[]>([])
   const [form, setForm] = useState<EventForm>(emptyForm)
@@ -140,9 +148,26 @@ export function AdminPage() {
     finally { setCoverUploading(false) }
   }
   useEffect(() => {
-    request<{ authenticated: boolean }>('/auth/session').then(async () => { setAuthenticated(true); await loadEvents() })
-      .catch(() => setAuthenticated(false)).finally(() => setChecking(false))
-  }, [])
+    let active = true
+    const controller = new AbortController()
+    setChecking(true); setSessionError('')
+    request<{ authenticated: boolean }>('/auth/session', { signal: controller.signal }).then(async () => {
+      if (!active) return
+      setAuthenticated(true)
+      setChecking(false)
+      try {
+        const items = await request<AdminEvent[]>('/events', { signal: controller.signal })
+        if (active) setEvents(items)
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'رویدادها بارگذاری نشدند.')
+      }
+    }).catch(err => {
+      if (!active) return
+      if (err instanceof ApiError && err.status === 401 && err.code === 'admin_auth_required') setAuthenticated(false)
+      else setSessionError(err instanceof Error ? err.message : 'ارتباط با سرور برقرار نشد.')
+    }).finally(() => { if (active) setChecking(false) })
+    return () => { active = false; controller.abort() }
+  }, [sessionAttempt])
 
   async function signIn(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
@@ -184,6 +209,7 @@ export function AdminPage() {
   }
 
   if (checking) return <main className="admin-loading"><LoaderCircle className="spin" /> در حال بررسی نشست...</main>
+  if (sessionError) return <main className="admin-login-page" dir="rtl"><section className="admin-login-card"><div className="admin-error" role="alert">{sessionError}</div><button className="admin-primary" onClick={() => setSessionAttempt(attempt => attempt + 1)}>تلاش دوباره</button></section></main>
   if (!authenticated) return <main className="admin-login-page" dir="rtl"><section className="admin-login-card">
     <a className="admin-back" href="/app/events"><ArrowRight size={17} /> بازگشت به دیلو</a>
     <div className="admin-emblem"><ShieldCheck size={25} /></div><span className="admin-kicker">DEELow · ADMIN</span>
@@ -196,7 +222,7 @@ export function AdminPage() {
     <aside className="admin-sidebar"><a href="/admin" className="admin-sidebar-brand">deelow<span>ADMIN</span></a><span className="admin-sidebar-caption">مدیریت پلتفرم</span><nav aria-label="بخش‌های مدیریت"><button className={activeTab === 'events' ? 'active' : ''} onClick={() => setActiveTab('events')}><CalendarDays size={17} />رویدادها</button><button className={activeTab === 'users' ? 'active' : ''} onClick={() => setActiveTab('users')}><UserPlus size={17} />کاربران</button><button className={activeTab === 'likes' ? 'active' : ''} onClick={() => setActiveTab('likes')}><Heart size={17} />لایک‌ها</button><button className={activeTab === 'matches' ? 'active' : ''} onClick={() => setActiveTab('matches')}><HeartHandshake size={17} />مچ‌ها</button></nav><div className="admin-sidebar-footer"><span>پنل مدیریت Deelow</span></div></aside>
     <section className="admin-content"><nav className="admin-tabs" aria-label="بخش‌های مدیریت"><button className={activeTab === 'events' ? 'active' : ''} onClick={() => setActiveTab('events')}>مدیریت رویدادها</button><button className={activeTab === 'users' ? 'active' : ''} onClick={() => setActiveTab('users')}>مدیریت کاربران</button></nav>
       {activeTab === 'events' ? <><div className="admin-heading"><div><span className="admin-kicker">مدیریت محتوا</span><h1>رویدادها</h1><p>پیش‌نویس‌ها و رویدادهای منتشرشده را مدیریت کن.</p></div><button className="admin-secondary" onClick={() => void issueInvite()} disabled={busy}><UserPlus size={16} /> ساخت کد دعوت</button><button className="admin-primary" onClick={() => { setEditingId(null); setForm(emptyForm); setShowForm(true); setError('') }}><Plus size={17} /> رویداد جدید</button></div>
-      {generatedInvite && <div className="admin-invite-result"><span>کد دعوت یک‌بارمصرف:</span><code dir="ltr">{generatedInvite}</code><button className="admin-secondary" onClick={() => void copyInvite()}><Copy size={15} /> کپی کد</button></div>}{notice && <div className="admin-notice"><Check size={16} /> {notice}</div>}{error && !showForm && <div className="admin-error" role="alert">{error}</div>}
+      {generatedInvite && <div className="admin-invite-result"><span>کد دعوت یک‌بارمصرف:</span><code dir="ltr">{generatedInvite}</code><button className="admin-secondary" onClick={() => void copyInvite()}><Copy size={15} /> کپی کد</button></div>}{notice && <div className="admin-notice"><Check size={16} /> {notice}</div>}{error && !showForm && <div className="admin-error" role="alert">{error} <button className="admin-secondary" onClick={() => { setError(''); void loadEvents().catch(err => setError(err instanceof Error ? err.message : 'رویدادها بارگذاری نشدند.')) }}>بارگذاری دوباره</button></div>}
       <div className="admin-summary"><div><span>همهٔ رویدادها</span><strong>{events.length}</strong></div><div><span>منتشرشده</span><strong>{events.filter((item) => item.status === 'published').length}</strong></div><div><span>پیش‌نویس</span><strong>{events.filter((item) => item.status === 'draft').length}</strong></div></div>
       <div className="admin-event-filters"><label className="admin-crm-search"><Search size={16} /><input value={eventSearch} onChange={(e) => setEventSearch(e.target.value)} placeholder="جست‌وجوی عنوان، نشانی یا توضیحات رویداد" /></label><select value={eventStageFilter} onChange={(e) => setEventStageFilter(e.target.value)}><option value="">همه دسته‌بندی‌ها</option>{[...new Set(events.map((item) => item.stage))].sort().map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select><select value={eventStatusFilter} onChange={(e) => setEventStatusFilter(e.target.value)}><option value="">همه وضعیت‌ها</option>{statuses.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}</select><select value={eventDateFilter} onChange={(e) => setEventDateFilter(e.target.value)}><option value="all">همه زمان‌ها</option><option value="upcoming">آینده</option><option value="past">گذشته</option><option value="unscheduled">بدون زمان</option></select><span>{visibleEvents.length} رویداد</span></div>
       <section className="admin-event-list"><div className="admin-list-heading"><h2>فهرست رویدادها</h2><span>{events.length} مورد</span></div>{events.length === 0 ? <div className="admin-empty"><CalendarDays size={23} /><strong>هنوز رویدادی ثبت نشده</strong><span>یک پیش‌نویس بساز تا جزئیاتش را بعداً تکمیل کنی.</span></div> : visibleEvents.map((item) => <article className="admin-event-row" key={item.id}><img className="admin-event-thumb" src={eventCoverUrl(item.cover_media_key)} alt="" /><div className="admin-event-copy"><div className="admin-event-tags"><span className={`admin-status ${item.status}`}>{statuses.find((s) => s.value === item.status)?.label ?? item.status}</span><code>{item.slug}</code></div><h3>{item.title}</h3><p>{item.description || 'بدون توضیحات'}</p><small>مرحله: {item.stage}</small></div><span className="admin-event-capacity-summary"><i>♀ دختر {item.female_registered}/{item.female_capacity ?? "—"}</i><i>♂ پسر {item.male_registered}/{item.male_capacity ?? "—"}</i></span><button className="admin-secondary" onClick={() => setParticipantsEvent(item)}>شرکت‌کنندگان</button><button className="admin-secondary" onClick={() => editEvent(item)}>ویرایش</button></article>)}</section></> : activeTab === 'users' ? <UsersManagement newUserRequest={newUserRequest} /> : <InteractionLogs type={activeTab} />}
