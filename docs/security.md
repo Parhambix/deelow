@@ -11,6 +11,8 @@ The product handles sensitive dating activity. Backend authorization—not hidde
 - Redis has a bounded memory configuration and `noeviction` policy in Compose; Redis loss must not bypass security controls.
 - Database and Redis have no host-published ports in Compose.
 - Frontend service worker uses network-only for `/api/` and caches only versioned static assets plus explicitly public media paths.
+- User session tokens and their two cookies expire after 14 days. A valid session check for an active account renews both cookies; the frontend checks on app open, resume/reconnect and every five minutes in the foreground. Network errors do not establish logout. Admin sessions retain their independently configured shorter lifetime.
+- Keep the production `APP_SECRET_KEY` stable across releases and replicas. Changing it invalidates existing signed sessions. A previously expired 24-hour session cannot be renewed and requires a fresh login.
 - No credentials or payment destination are included in this repository.
 
 ## Not yet implemented

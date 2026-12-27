@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, LoaderCircle, LockKeyhole, Phone, TicketCheck } from 'lucide-react'
 import { loginAccount, registerAccount } from '../../services/auth'
@@ -47,6 +48,7 @@ type FieldName = 'invite' | 'phone' | 'password' | 'birth'
 
 export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const registering = mode === 'register'
   const [phone, setPhone] = useState('')
@@ -94,6 +96,12 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       const session = registering
         ? await registerAccount({ invite_code: inviteCode, phone: normalizedPhone(phone)!, password, date_of_birth: dateOfBirth! })
         : await loginAccount({ phone: normalizedPhone(phone) ?? faDigits(phone), password })
+      // Do not reuse the previous account's authenticated data after login.
+      await queryClient.cancelQueries({ queryKey: ['auth-session'] })
+      for (const key of ['social-likes', 'social-matches', 'social-discover', 'social-messages', 'event-participants']) {
+        queryClient.removeQueries({ queryKey: [key] })
+      }
+      queryClient.setQueryData(['auth-session'], session)
       navigate(session.onboarding_required ? '/onboarding' : '/app/events', { replace: true })
     } catch (err) { setError(err instanceof Error ? err.message : 'درخواست انجام نشد.') }
     finally { setBusy(false) }

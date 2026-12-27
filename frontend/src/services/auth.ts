@@ -1,3 +1,5 @@
+import { readJson } from './network'
+
 const apiBase = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_BASE_URL ?? '')
 export const authApiUrl = (path: string) => `${apiBase}${path}`
 
@@ -7,12 +9,25 @@ export type AuthSession = {
   user: { id: string; phone: string; display_name: string | null }
 }
 
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number, public readonly code?: string) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+export function isAuthRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401 && error.code === 'auth_required'
+}
+
 function csrfToken() {
   return document.cookie.split('; ').find((part) => part.startsWith('deelow_user_csrf='))?.split('=').slice(1).join('=') ?? ''
 }
 
-async function request<T>(path: string, body?: unknown, csrf = false): Promise<T> {
-  const response = await fetch(`${apiBase}/api/v1/auth${path}`, {
+async function request<T>(path: string, body?: unknown, csrf = false, signal?: AbortSignal): Promise<T> {
+  const url = `${apiBase}/api/v1/auth${path}`
+  const init: RequestInit = {
+    ...(signal ? { signal } : {}),
     method: body === undefined ? 'GET' : 'POST',
     credentials: 'include',
     headers: {
@@ -21,8 +36,10 @@ async function request<T>(path: string, body?: unknown, csrf = false): Promise<T
       ...(csrf ? { 'X-CSRF-Token': csrfToken() } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  })
-  const result = await response.json().catch(() => null)
+  }
+  const { response, data: result } = body === undefined
+    ? await readJson(url, init)
+    : await fetch(url, init).then(async response => ({ response, data: await response.json().catch(() => null) }))
   if (!response.ok) {
     const code = result?.detail?.code
     const messages: Record<string, string> = {
@@ -35,7 +52,7 @@ async function request<T>(path: string, body?: unknown, csrf = false): Promise<T
       csrf_validation_failed: 'نشست امن منقضی شده؛ صفحه را تازه‌سازی کن.',
       review_reason_required: 'برای رد پروفایل، دلیل را انتخاب یا وارد کن.',
     }
-    throw new Error(messages[code] ?? result?.detail?.message ?? 'درخواست انجام نشد؛ دوباره تلاش کن.')
+    throw new ApiError(messages[code] ?? result?.detail?.message ?? 'درخواست انجام نشد؛ دوباره تلاش کن.', response.status, code)
   }
   return result as T
 }
@@ -48,8 +65,20 @@ export function loginAccount(input: { phone: string; password: string }) {
   return request<AuthSession>('/login', input)
 }
 
-export function fetchAuthSession() {
-  return request<AuthSession>('/session')
+export async function fetchAuthSession(signal?: AbortSignal) {
+  const session = await request<AuthSession>('/session', undefined, false, signal)
+  if (!session?.authenticated || !session.user?.id) throw new Error('پاسخ نشست معتبر نیست؛ دوباره تلاش کن.')
+  return session
+}
+
+// A verified 401 means guest. An unavailable server is not a logout.
+export async function fetchOptionalAuthSession(signal?: AbortSignal): Promise<AuthSession | null> {
+  try {
+    return await fetchAuthSession(signal)
+  } catch (error) {
+    if (isAuthRequired(error)) return null
+    throw error
+  }
 }
 
 export function completeOnboarding(input: { display_name: string; city: string; bio: string }) {
@@ -65,12 +94,12 @@ export function authRequest<T>(path: string, init: RequestInit = {}): Promise<T>
   headers.set('Accept', 'application/json')
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   if (init.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken())
-  return fetch(`${apiBase}/api/v1/auth${path}`, { ...init, headers, credentials: 'include' })
-    .catch((error: unknown) => {
-      if (error instanceof DOMException && error.name === 'AbortError') throw error
-      throw new Error('ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کن و دوباره تلاش کن.')
-    }).then(async (response) => {
-    const body = await response.json().catch(() => null)
+  const url = `${apiBase}/api/v1/auth${path}`
+  const options: RequestInit = { ...init, headers, credentials: 'include' }
+  const read = !init.method || init.method === 'GET'
+  const result = read ? readJson(url, options)
+    : fetch(url, options).then(async response => ({ response, data: await response.json().catch(() => null) }))
+  return result.then(({ response, data: body }) => {
     if (!response.ok && path.startsWith('/profile-photos') && init.method === 'POST') {
       const code = body?.detail?.code
       if (response.status === 401 || response.status === 403) {
@@ -86,7 +115,11 @@ export function authRequest<T>(path: string, init: RequestInit = {}): Promise<T>
         ? 'جایگاه عکس معتبر نیست.'
         : 'ارسال عکس انجام نشد. دوباره تلاش کن.'))
     }
-    if (!response.ok) throw new Error(body?.detail?.message ?? 'درخواست انجام نشد.')
+    if (!response.ok) throw new ApiError(body?.detail?.message ?? 'درخواست انجام نشد.', response.status, body?.detail?.code)
     return body as T
+  }).catch((error: unknown) => {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    if (error instanceof TypeError) throw new Error('ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کن و دوباره تلاش کن.')
+    throw error
   })
 }

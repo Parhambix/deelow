@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { Check, Copy, ImagePlus, LoaderCircle, LockKeyhole, Pencil, Share2, Trash2, UserRound, UserPlus } from 'lucide-react'
 import { Dialog } from '../../components/Dialog'
 import { ProfileShowcase } from './ProfileShowcase'
-import { authApiUrl, authRequest } from '../../services/auth'
+import { authApiUrl, authRequest, isAuthRequired } from '../../services/auth'
 import './profile.css'
 
 type Photo = { id: string; slot: number; status: 'pending' | 'approved' | 'rejected'; review_reason: string | null; image_url: string }
@@ -18,6 +18,8 @@ const statusNames = { pending: 'در انتظار تأیید', approved: 'تأی
 export function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -34,7 +36,20 @@ export function ProfilePage() {
     const data = await authRequest<Profile>('/profile')
     setProfile(data); setForm({ display_name: data.display_name ?? '', city: data.city ?? '', bio: data.bio ?? '' })
   }
-  useEffect(() => { load().catch(() => setProfile(null)).finally(() => setLoading(false)) }, [])
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    setLoading(true); setLoadError('')
+    authRequest<Profile>('/profile', { signal: controller.signal }).then(data => {
+      if (!active) return
+      setProfile(data); setForm({ display_name: data.display_name ?? '', city: data.city ?? '', bio: data.bio ?? '' })
+    }).catch(error => {
+      if (!active) return
+      if (isAuthRequired(error)) setProfile(null)
+      else setLoadError(error instanceof Error ? error.message : 'ارتباط با سرور برقرار نشد.')
+    }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false; controller.abort() }
+  }, [loadAttempt])
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setNotice('')
@@ -91,6 +106,7 @@ export function ProfilePage() {
   }
 
   if (loading) return <section className="profile-managed" dir="rtl"><LoaderCircle className="spin" /> در حال دریافت پروفایل...</section>
+  if (loadError && !profile) return <section className="profile-managed" dir="rtl"><div className="profile-feedback error" role="alert">{loadError}</div><button className="button button-secondary" onClick={() => setLoadAttempt(attempt => attempt + 1)}>تلاش دوباره</button></section>
   if (!profile) return <section className="profile-managed" dir="rtl"><div className="profile-title"><span className="section-kicker">حساب من</span><h1>پروفایل</h1><p>برای مشاهده و ویرایش پروفایل وارد حساب کاربری شو.</p></div><div className="profile-auth-links"><Link className="button button-primary" to="/login">ورود</Link><Link className="button button-secondary" to="/register">ثبت‌نام</Link></div><div className="profile-private-note"><LockKeyhole size={18} /> اطلاعات پروفایل فقط برای کاربران تأییدشده نمایش داده می‌شود.</div></section>
 
   const publicPhotos = [...profile.photos].sort((a, b) => a.slot - b.slot)

@@ -1,3 +1,5 @@
+import { readJson } from './network'
+
 const apiBase = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_BASE_URL ?? '')
 
 export type SocialProfile = {
@@ -46,10 +48,11 @@ async function socialRequest<T>(path: string, init: RequestInit = {}, signal?: A
   headers.set('Accept', 'application/json')
   if (init.body) headers.set('Content-Type', 'application/json')
   if (init.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken())
-  const response = await fetch(`${apiBase}/api/v1/social${path}`, {
-    ...init, headers, credentials: 'include', ...(signal ? { signal } : {}),
-  })
-  const data = await response.json().catch(() => null)
+  const url = `${apiBase}/api/v1/social${path}`
+  const options: RequestInit = { ...init, headers, credentials: 'include', ...(signal ? { signal } : {}) }
+  const { response, data } = !init.method || init.method === 'GET'
+    ? await readJson(url, options)
+    : await fetch(url, options).then(async response => ({ response, data: await response.json().catch(() => null) }))
   if (!response.ok) throw new Error(localizedError(data?.detail?.code, data?.detail?.message))
   return data as T
 }

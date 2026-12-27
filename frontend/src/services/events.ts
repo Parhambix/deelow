@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { readJson } from './network'
 
 const eventSchema = z.object({
   slug: z.string(),
@@ -40,21 +41,21 @@ export async function fetchPublicEvents(stage?: string, signal?: AbortSignal): P
   if (stage) params.set('stage', stage)
   params.set('limit', '50')
   const query = params.size > 0 ? `?${params.toString()}` : ''
-  const response = await fetch(`${apiBase}/api/v1/events${query}`, {
+  const { response, data } = await readJson(`${apiBase}/api/v1/events${query}`, {
     credentials: 'include',
     headers: { Accept: 'application/json' },
     ...(signal ? { signal } : {}),
   })
   if (!response.ok) throw new Error(`events_request_failed_${response.status}`)
-  return eventsSchema.parse(await response.json())
+  return eventsSchema.parse(data)
 }
 
 export async function fetchEventParticipants(slug: string, signal?: AbortSignal): Promise<PublicEventParticipants> {
-  const response = await fetch(`${apiBase}/api/v1/events/${encodeURIComponent(slug)}/participants`, {
+  const { response, data } = await readJson(`${apiBase}/api/v1/events/${encodeURIComponent(slug)}/participants`, {
     credentials: 'include', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}),
   })
   if (!response.ok) throw new Error(`event_participants_request_failed_${response.status}`)
-  return participantsSchema.parse(await response.json())
+  return participantsSchema.parse(data)
 }
 
 function csrfToken() { return document.cookie.split('; ').find((part) => part.startsWith('deelow_user_csrf='))?.split('=').slice(1).join('=') ?? '' }
