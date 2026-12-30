@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.auth.models import Invitation, ProfilePhoto, User, UserNotification
+from app.auth.password_reset import issue_password_reset
 from app.auth.router import hasher, normalize_phone
 from app.core.admin_auth import CSRF_COOKIE, SESSION_COOKIE, create_session, verify_session
 from app.core.database import get_session
@@ -548,6 +549,17 @@ async def create_user(
     await session.commit()
     await session.refresh(user)
     return _admin_user_payload(user, [])
+
+
+@router.post("/users/{user_id}/password-reset", status_code=201)
+async def create_password_reset_link(
+    user_id: UUID,
+    response: Response,
+    _: None = Depends(require_admin_csrf),
+    session: AsyncSession = Depends(get_session),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return await issue_password_reset(session, user_id)
 
 
 @router.patch("/users/{user_id}")

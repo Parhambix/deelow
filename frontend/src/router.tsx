@@ -13,6 +13,7 @@ function RouteError() {
 export const router = createBrowserRouter([
   { path: '/admin', HydrateFallback: RouteLoading, ErrorBoundary: RouteError, lazy: async () => ({ Component: (await import('./features/admin/AdminPage')).AdminPage }) },
   { path: '/login', HydrateFallback: RouteLoading, ErrorBoundary: RouteError, lazy: async () => { const { AuthPage } = await import('./features/auth/AuthPage'); return { Component: () => <AuthPage mode="login" /> } } },
+  { path: '/reset-password', HydrateFallback: RouteLoading, ErrorBoundary: RouteError, lazy: async () => ({ Component: (await import('./features/auth/ResetPasswordPage')).ResetPasswordPage }) },
   { path: '/register', HydrateFallback: RouteLoading, ErrorBoundary: RouteError, lazy: async () => { const { AuthPage } = await import('./features/auth/AuthPage'); return { Component: () => <AuthPage mode="register" /> } } },
   { path: '/onboarding', HydrateFallback: RouteLoading, ErrorBoundary: RouteError, lazy: async () => ({ Component: (await import('./features/auth/OnboardingPage')).OnboardingPage }) },
   { path: '/', element: <Navigate to="/app/events" replace /> },

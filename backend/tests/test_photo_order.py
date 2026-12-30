@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -38,7 +39,7 @@ class PhotoSession:
 
 @pytest.mark.asyncio
 async def test_swap_and_move_keep_photo_ids_and_require_review(monkeypatch):
-    monkeypatch.setattr(router, "_user_id", lambda *_args, **_kwargs: uuid4())
+    monkeypatch.setattr(router, "_user_id", AsyncMock(return_value=uuid4()))
     session = PhotoSession()
     original_ids = [photo.id for photo in session.photos]
     result = await router.reorder_profile_photos(
@@ -56,7 +57,7 @@ async def test_swap_and_move_keep_photo_ids_and_require_review(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_primary_cannot_move_to_empty_slot(monkeypatch):
-    monkeypatch.setattr(router, "_user_id", lambda *_args, **_kwargs: uuid4())
+    monkeypatch.setattr(router, "_user_id", AsyncMock(return_value=uuid4()))
     session = PhotoSession()
     with pytest.raises(HTTPException) as error:
         await router.reorder_profile_photos(

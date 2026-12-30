@@ -47,6 +47,8 @@ async function request<T>(path: string, body?: unknown, csrf = false, signal?: A
       phone_already_registered: 'این شماره تلفن قبلاً ثبت شده است؛ وارد حساب شو.',
       adult_only: 'ثبت‌نام فقط برای افراد ۱۸ سال به بالا ممکن است.',
       invalid_credentials: 'شماره تلفن یا رمز عبور درست نیست.',
+      invalid_password_reset: 'لینک تغییر رمز معتبر نیست، منقضی شده یا قبلاً استفاده شده است. از ادمین لینک جدید بگیر.',
+      invalid_new_password: 'رمز جدید باید بین ۸ تا ۱۲۸ کاراکتر باشد.',
       login_rate_limited: 'تعداد تلاش‌ها زیاد شد؛ کمی بعد دوباره امتحان کن.',
       auth_required: 'برای ادامه وارد حساب شو.',
       csrf_validation_failed: 'نشست امن منقضی شده؛ صفحه را تازه‌سازی کن.',
@@ -63,6 +65,10 @@ export function registerAccount(input: { invite_code: string; phone: string; pas
 
 export function loginAccount(input: { phone: string; password: string }) {
   return request<AuthSession>('/login', input)
+}
+
+export function resetPassword(token: string, password: string) {
+  return request<{ reset: true }>('/reset-password', { token, password })
 }
 
 export async function fetchAuthSession(signal?: AbortSignal) {

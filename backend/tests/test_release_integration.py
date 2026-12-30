@@ -236,3 +236,34 @@ async def test_public_and_admin_event_capacity_counts(people):
         for index, event in enumerate(events):
             assert listing[event.slug]["female_registered"] == (1 if index == 0 else 0)
             assert listing[event.slug]["male_registered"] == (1 if index == 0 else 0)
+
+
+@pytest.mark.asyncio
+async def test_password_reset_token_can_only_be_redeemed_once_concurrently(people):
+    users, _ = people
+    user = users[0]
+    admin_token, csrf = create_admin_session()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        cookies={ADMIN_SESSION_COOKIE: admin_token, ADMIN_CSRF_COOKIE: csrf},
+        headers={"X-CSRF-Token": csrf},
+    ) as admin:
+        issued = await admin.post(f"/api/v1/admin/users/{user.id}/password-reset")
+        assert issued.status_code == 201
+        token = issued.json()["reset_path"].split("#token=", 1)[1]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as guest:
+        responses = await asyncio.gather(
+            *[
+                guest.post(
+                    "/api/v1/auth/reset-password", json={"token": token, "password": password}
+                )
+                for password in ("first-password", "second-password")
+            ]
+        )
+    assert sorted(response.status_code for response in responses) == [200, 400]
+    async with SessionFactory() as session:
+        current = await session.get(User, user.id)
+        assert current.session_version == 1 and current.password_reset_token_hash is None

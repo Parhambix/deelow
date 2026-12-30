@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import ProfilePhoto, User, UserNotification
-from app.auth.sessions import verify_session
+from app.auth.sessions import verify_current_session
 from app.core.database import get_session
 from app.events.models import EventRegistration
 from app.social.models import Block, Like, Match, Message
@@ -28,8 +28,8 @@ class MessageInput(BaseModel):
         return value
 
 
-def _me(request: Request, csrf: bool = False) -> UUID:
-    return verify_session(request, require_csrf=csrf)
+async def _me(request: Request, session: AsyncSession, csrf: bool = False) -> UUID:
+    return await verify_current_session(request, session, require_csrf=csrf)
 
 
 async def _lock_pair_users(
@@ -123,7 +123,7 @@ def _profile_card(user: User, photo: ProfilePhoto | None) -> dict[str, object]:
 
 @router.get("/discover")
 async def discover_participants(request: Request, session: AsyncSession = Depends(get_session)):
-    user_id = _me(request)
+    user_id = await _me(request, session)
     viewer = await session.get(User, user_id)
     if viewer is None or not viewer.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
@@ -186,7 +186,7 @@ async def discover_participants(request: Request, session: AsyncSession = Depend
 async def create_like(
     target_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    actor_id = _me(request, csrf=True)
+    actor_id = await _me(request, session, csrf=True)
     if actor_id == target_id:
         raise HTTPException(status_code=422, detail={"code": "cannot_like_self"})
     # Stable lock ordering serializes reciprocal likes.
@@ -259,7 +259,7 @@ async def create_like(
 async def block_user(
     target_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user_id = _me(request, csrf=True)
+    user_id = await _me(request, session, csrf=True)
     if user_id == target_id:
         raise HTTPException(status_code=422, detail={"code": "cannot_block_self"})
     users = await _lock_pair_users(session, user_id, target_id)
@@ -279,7 +279,7 @@ async def block_user(
 
 @router.get("/matches")
 async def list_my_matches(request: Request, session: AsyncSession = Depends(get_session)):
-    user_id = _me(request)
+    user_id = await _me(request, session)
     viewer = await session.get(User, user_id)
     if viewer is None or not viewer.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
@@ -350,7 +350,7 @@ async def _authorized_match(
 
 @router.delete("/matches/{match_id}")
 async def unmatch(match_id: UUID, request: Request, session: AsyncSession = Depends(get_session)):
-    user_id = _me(request, csrf=True)
+    user_id = await _me(request, session, csrf=True)
     initial = await session.scalar(
         select(Match).where(
             Match.id == match_id,
@@ -385,7 +385,7 @@ async def unmatch(match_id: UUID, request: Request, session: AsyncSession = Depe
 async def get_messages(
     match_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user_id = _me(request)
+    user_id = await _me(request, session)
     await _authorized_match(match_id, user_id, session)
     rows = (
         await session.scalars(
@@ -413,7 +413,7 @@ async def send_message(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ):
-    user_id = _me(request, csrf=True)
+    user_id = await _me(request, session, csrf=True)
     match, peer = await _authorized_match(match_id, user_id, session)
     message = Message(match_id=match.id, sender_id=user_id, body=payload.body)
     session.add(message)
@@ -433,7 +433,7 @@ async def list_my_likes(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ):
-    user_id = _me(request)
+    user_id = await _me(request, session)
     viewer = await session.get(User, user_id)
 
     if viewer is None or not viewer.is_active:
