@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, LoaderCircle, LockKeyhole, Phone, TicketCheck } from 'lucide-react'
 import { loginAccount, registerAccount } from '../../services/auth'
 import './auth.css'
@@ -48,6 +48,7 @@ type FieldName = 'invite' | 'phone' | 'password' | 'birth'
 
 export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const registering = mode === 'register'
@@ -112,6 +113,8 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     <span className="auth-kicker">DEELOW / MEMBERS</span>
     <h1>{registering ? 'ساخت حساب کاربری' : 'ورود'}</h1>
     <p>{registering ? 'با کد دعوتت حساب کاربری بساز.' : 'به حساب خودت وارد شو.'}</p>
+    {!registering && (location.state as { passwordResetComplete?: boolean } | null)?.passwordResetComplete &&
+      <div className="onboarding-review-note approved" role="status">رمز عبور تغییر کرد. با رمز جدید وارد شو.</div>}
     <form className="auth-form" onSubmit={submit} noValidate>
       {registering && <div className={fieldClass('invite')}>
         <label htmlFor="invite-code"><span><TicketCheck size={15} /> کد دعوت</span></label>

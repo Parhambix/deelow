@@ -9,7 +9,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import ProfilePhoto, User, UserNotification
-from app.auth.sessions import verify_session
+from app.auth.sessions import verify_current_session
 from app.core.database import get_session
 from app.core.settings import settings
 from app.events.models import Event, EventRegistration
@@ -21,8 +21,8 @@ from app.social.models import Block
 router = APIRouter(prefix="/events", tags=["events"])
 
 
-def _registration_user(request: Request, csrf: bool = False) -> UUID:
-    return verify_session(request, require_csrf=csrf)
+async def _registration_user(request: Request, session: AsyncSession, csrf: bool = False) -> UUID:
+    return await verify_current_session(request, session, require_csrf=csrf)
 
 
 async def _public_events(events: list[Event], session: AsyncSession) -> list[PublicEvent]:
@@ -79,7 +79,7 @@ async def get_event(slug: str, session: AsyncSession = Depends(get_session)) -> 
 async def public_event_participants(
     request: Request, slug: str, session: AsyncSession = Depends(get_session)
 ):
-    viewer_id = _registration_user(request)
+    viewer_id = await _registration_user(request, session)
     viewer = await session.get(User, viewer_id)
     if viewer is None or not viewer.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
@@ -171,7 +171,7 @@ async def public_event_participants(
 async def start_registration(
     slug: str, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user_id = _registration_user(request, csrf=True)
+    user_id = await _registration_user(request, session, csrf=True)
     user = await session.get(User, user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
@@ -301,7 +301,7 @@ async def submit_registration_receipt(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ):
-    user_id = _registration_user(request, csrf=True)
+    user_id = await _registration_user(request, session, csrf=True)
     registration = await session.get(EventRegistration, registration_id)
     if registration is None or registration.user_id != user_id:
         raise HTTPException(status_code=404, detail={"code": "registration_not_found"})
@@ -337,7 +337,7 @@ async def submit_registration_receipt(
 
 @router.get("/registrations/me")
 async def my_registrations(request: Request, session: AsyncSession = Depends(get_session)):
-    user_id = _registration_user(request)
+    user_id = await _registration_user(request, session)
     rows = (
         await session.scalars(
             select(EventRegistration)
@@ -363,7 +363,7 @@ async def my_registrations(request: Request, session: AsyncSession = Depends(get
 async def cancel_registration(
     registration_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user_id = _registration_user(request, csrf=True)
+    user_id = await _registration_user(request, session, csrf=True)
     registration = await session.scalar(
         select(EventRegistration)
         .where(EventRegistration.id == registration_id, EventRegistration.user_id == user_id)

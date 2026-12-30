@@ -19,11 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.images import normalize_profile_photo
 from app.auth.models import Invitation, ProfilePhoto, User, UserNotification
+from app.auth.password_reset import PasswordResetInput, consume_password_reset
 from app.auth.sessions import (
     CSRF_COOKIE,
     SESSION_COOKIE,
     set_session_cookies,
-    verify_session,
+    verify_current_session,
 )
 from app.core.database import get_session
 from app.core.settings import settings
@@ -382,13 +383,13 @@ async def _check_attempts(request: Request) -> str:
     return key
 
 
-def _user_id(request: Request, csrf: bool = False) -> UUID:
-    return verify_session(request, require_csrf=csrf)
+async def _user_id(request: Request, session: AsyncSession, csrf: bool = False) -> UUID:
+    return await verify_current_session(request, session, require_csrf=csrf)
 
 
 @router.post("/invitations", status_code=201)
 async def create_user_invitation(request: Request, session: AsyncSession = Depends(get_session)):
-    user = await session.get(User, _user_id(request, csrf=True))
+    user = await session.get(User, await _user_id(request, session, csrf=True))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     if user.profile_status != "approved" or not user.onboarding_completed:
@@ -450,7 +451,7 @@ async def register(
         invitation.redeemed_count += 1
         session.add(user)
         await session.flush()
-    set_session_cookies(response, user.id)
+    set_session_cookies(response, user.id, session_version=user.session_version)
     return _session_payload(user)
 
 
@@ -472,21 +473,36 @@ async def login(
     if not valid or user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "invalid_credentials"})
     attempts.pop(key, None)
-    set_session_cookies(response, user.id)
+    set_session_cookies(response, user.id, session_version=user.session_version)
     return _session_payload(user)
+
+
+@router.post("/reset-password")
+async def reset_password(
+    payload: PasswordResetInput, response: Response, session: AsyncSession = Depends(get_session)
+):
+    # The reset token authorizes this operation; no existing session/OTP needed.
+    response.headers["Cache-Control"] = "no-store"
+    await consume_password_reset(session, payload)
+    return {"reset": True}
 
 
 @router.get("/session")
 async def get_current_session(
     request: Request, response: Response, session: AsyncSession = Depends(get_session)
 ):
-    user = await session.get(User, _user_id(request))
+    user = await session.get(User, await _user_id(request, session))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     # Renew the signed expiry and both browser cookies together only after a
     # valid, active account was verified. Keep CSRF stable across concurrent
     # requests so an in-flight write does not fail during renewal.
-    set_session_cookies(response, user.id, existing_csrf=request.cookies.get(CSRF_COOKIE))
+    set_session_cookies(
+        response,
+        user.id,
+        existing_csrf=request.cookies.get(CSRF_COOKIE),
+        session_version=user.session_version,
+    )
     return _session_payload(user)
 
 
@@ -507,7 +523,7 @@ def _profile_completion(user: User, has_photo: bool) -> int:
 
 @router.get("/onboarding")
 async def onboarding_state(request: Request, session: AsyncSession = Depends(get_session)):
-    user = await session.get(User, _user_id(request))
+    user = await session.get(User, await _user_id(request, session))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     has_photo = (
@@ -542,7 +558,7 @@ async def onboarding_state(request: Request, session: AsyncSession = Depends(get
 async def save_onboarding_draft(
     payload: OnboardingDraftInput, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user = await session.get(User, _user_id(request, csrf=True))
+    user = await session.get(User, await _user_id(request, session, csrf=True))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     for key, value in payload.model_dump(exclude_unset=True).items():
@@ -556,7 +572,7 @@ async def save_onboarding_draft(
 async def submit_basic_profile(
     payload: OnboardingInput, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user = await session.get(User, _user_id(request, csrf=True))
+    user = await session.get(User, await _user_id(request, session, csrf=True))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     has_photo = (
@@ -589,7 +605,7 @@ async def save_onboarding_preferences(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ):
-    user = await session.get(User, _user_id(request, csrf=True))
+    user = await session.get(User, await _user_id(request, session, csrf=True))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     if user.profile_submitted_at is None:
@@ -627,7 +643,7 @@ async def save_onboarding_preferences(
 
 @router.get("/profile")
 async def my_profile(request: Request, session: AsyncSession = Depends(get_session)):
-    user = await session.get(User, _user_id(request))
+    user = await session.get(User, await _user_id(request, session))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     photos = (
@@ -672,7 +688,7 @@ async def my_profile(request: Request, session: AsyncSession = Depends(get_sessi
 async def update_my_profile(
     payload: ProfileUpdateInput, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user = await session.get(User, _user_id(request, csrf=True))
+    user = await session.get(User, await _user_id(request, session, csrf=True))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     values = payload.model_dump(exclude_unset=True)
@@ -709,7 +725,7 @@ async def update_my_profile(
 async def delete_profile_photo(
     photo_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user_id = _user_id(request, csrf=True)
+    user_id = await _user_id(request, session, csrf=True)
     user = await session.scalar(select(User).where(User.id == user_id).with_for_update())
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
@@ -813,7 +829,7 @@ async def _can_view_approved_profile(session: AsyncSession, viewer: User, target
 
 @router.get("/profiles")
 async def approved_profiles(request: Request, session: AsyncSession = Depends(get_session)):
-    viewer = await session.get(User, _user_id(request))
+    viewer = await session.get(User, await _user_id(request, session))
     if viewer is None or not viewer.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
     if viewer.profile_status != "approved" or not viewer.onboarding_completed:
@@ -879,7 +895,7 @@ async def approved_profiles(request: Request, session: AsyncSession = Depends(ge
 async def approved_profile_detail(
     user_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    viewer = await session.get(User, _user_id(request))
+    viewer = await session.get(User, await _user_id(request, session))
     user = await session.scalar(
         select(User).where(
             User.id == user_id,
@@ -906,7 +922,7 @@ async def approved_profile_detail(
 async def approved_profile_image(
     user_id: UUID, photo_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    viewer = await session.get(User, _user_id(request))
+    viewer = await session.get(User, await _user_id(request, session))
     user = await session.get(User, user_id)
     photo = await session.scalar(
         select(ProfilePhoto).where(
@@ -931,7 +947,7 @@ async def approved_profile_image(
 async def reorder_profile_photos(
     payload: PhotoReorderInput, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user_id = _user_id(request, csrf=True)
+    user_id = await _user_id(request, session, csrf=True)
     user = await session.scalar(select(User).where(User.id == user_id).with_for_update())
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
@@ -980,7 +996,7 @@ async def upload_profile_photo(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ):
-    user_id = _user_id(request, csrf=True)
+    user_id = await _user_id(request, session, csrf=True)
     if not 1 <= slot <= 6:
         raise HTTPException(status_code=400, detail={"code": "invalid_photo_slot"})
     user = await session.get(User, user_id)
@@ -992,9 +1008,10 @@ async def upload_profile_photo(
     data = await run_in_threadpool(normalize_profile_photo, data)
     # Serialize replacements for this user, including simultaneous uploads to one slot.
     user = await session.scalar(
-        select(User).where(User.id == user_id).with_for_update().execution_options(
-            populate_existing=True
-        )
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "auth_required"})
@@ -1036,7 +1053,7 @@ async def upload_profile_photo(
 async def profile_photo_image(
     photo_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user = await session.get(User, _user_id(request))
+    user = await session.get(User, await _user_id(request, session))
     photo = await session.get(ProfilePhoto, photo_id)
     if user is None or photo is None or photo.user_id != user.id:
         raise HTTPException(status_code=404, detail={"code": "photo_not_found"})
@@ -1050,7 +1067,7 @@ async def profile_photo_image(
 
 @router.get("/notifications")
 async def notifications(request: Request, session: AsyncSession = Depends(get_session)):
-    user_id = _user_id(request)
+    user_id = await _user_id(request, session)
     rows = (
         await session.scalars(
             select(UserNotification)
@@ -1083,7 +1100,7 @@ async def notifications(request: Request, session: AsyncSession = Depends(get_se
 
 @router.post("/notifications/read-all")
 async def read_all_notifications(request: Request, session: AsyncSession = Depends(get_session)):
-    user_id = _user_id(request, csrf=True)
+    user_id = await _user_id(request, session, csrf=True)
     now = datetime.now(UTC)
     result = await session.execute(
         update(UserNotification)
@@ -1101,7 +1118,7 @@ async def read_all_notifications(request: Request, session: AsyncSession = Depen
 async def read_notification(
     notification_id: UUID, request: Request, session: AsyncSession = Depends(get_session)
 ):
-    user_id = _user_id(request, csrf=True)
+    user_id = await _user_id(request, session, csrf=True)
     item = await session.scalar(
         select(UserNotification).where(
             UserNotification.id == notification_id, UserNotification.user_id == user_id
@@ -1115,8 +1132,10 @@ async def read_notification(
 
 
 @router.post("/logout")
-async def logout(request: Request, response: Response):
-    _user_id(request, csrf=True)
+async def logout(
+    request: Request, response: Response, session: AsyncSession = Depends(get_session)
+):
+    await _user_id(request, session, csrf=True)
     response.delete_cookie(SESSION_COOKIE, path="/api/v1")
     response.delete_cookie(SESSION_COOKIE, path="/api/v1/auth")
     response.delete_cookie(CSRF_COOKIE, path="/")
